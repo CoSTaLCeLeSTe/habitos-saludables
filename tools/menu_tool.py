@@ -9,6 +9,8 @@ Formato del menú (lo que lee la app):
 {
   "semana": "2026-10-17",                 # sábado de inicio (la semana va de sábado a viernes)
   "nota": "texto breve para el usuario",
+  "mensaje": "revisión semanal (entreno, diario de comidas, peso) que la app enseña en Inicio",   # opcional (v2)
+  "objetivo": "un único objetivo para la semana",                                                # opcional (v2)
   "dias": [ {"fecha": "2026-10-17", "desayuno": "d1", "media": "s1", "comida": "c1", "merienda": "s6", "cena": "n7"}, ... 7 días ],
   "recetas": [                            # solo las recetas nuevas; las existentes se citan por id
     {"id": "cl-1017-1", "nombre": "...", "emoji": "🍗", "slot": "comida", "min": 30,

@@ -6,7 +6,10 @@ import { ui } from './views.js';
 import { bindCharts } from './charts.js';
 import { readZepp, ocrAvailable } from './ocr.js';
 import * as N from './native.js';
-import { today, addDays, iso, fDateLong, fNum, toNum, minutesBetween, hm, saturdayOf, esc, DAY, fDateShort } from './util.js';
+import * as PL from './plan.js';
+import * as DI from './diario.js';
+import * as Player from './player.js';
+import { today, addDays, iso, fDateLong, fNum, fInt, toNum, minutesBetween, hm, saturdayOf, esc, DAY, fDateShort, diffDays, dow } from './util.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const view = $('#view');
@@ -38,12 +41,16 @@ function commit(msg) {
   save(); render();
   if (msg) toast(msg);
   celebrate(got);
+  reminderSoon();
 }
+let remT;
+function reminderSoon() { if (!state.profile.notifActivas) return; clearTimeout(remT); remT = setTimeout(() => scheduleReminders(false).catch(() => {}), 2500); }
 
 // ───────── Navegación ─────────
 const TABS = ['inicio', 'comida', 'ejercicio', 'habitos', 'progreso', 'ajustes'];
 function route() { const h = location.hash.replace('#', ''); return TABS.includes(h) ? h : 'inicio'; }
 let hcStatusMsg = '';
+let lastRoute = null;
 export function render() {
   $('#topDate').textContent = fDateLong(today());
   if (!state.profile.onboarded) {
@@ -54,11 +61,33 @@ export function render() {
   $('#tabbar').hidden = false; $('#fab').hidden = false;
   const r = route();
   document.querySelectorAll('#tabbar a').forEach(a => a.classList.toggle('active', a.dataset.tab === r));
+  // Repintar sin perder la posición: misma pestaña → misma altura de scroll
+  const y = r === lastRoute ? window.scrollY : 0;
   const html = r === 'ajustes' ? V.ajustes(hcStatusMsg) : V[r]();
-  view.innerHTML = html;
+  view.innerHTML = Player.bannerHTML() + html;
   bindCharts(view);
+  if (r === lastRoute && y) window.scrollTo(0, y);
+  lastRoute = r;
+  rememberUI();
 }
-window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
+function rememberUI() {
+  try { localStorage.setItem('hs.ui', JSON.stringify({ t: Date.now(), route: route(), tabs: ui.tabs, open: ui.open })); } catch { /* */ }
+}
+function restoreUI() {
+  try {
+    const u = JSON.parse(localStorage.getItem('hs.ui') || 'null');
+    if (!u || Date.now() - u.t > 6 * 3600 * 1000) return;
+    Object.assign(ui.tabs, u.tabs || {}); Object.assign(ui.open, u.open || {});
+    if (!location.hash && u.route && u.route !== 'inicio') history.replaceState(null, '', '#' + u.route);
+  } catch { /* */ }
+}
+window.addEventListener('hashchange', () => { lastRoute = null; render(); window.scrollTo(0, 0); });
+function sesByKey(k) { const [mon, slot] = k.split(':'); return PL.session(mon, slot); }
+function addDiary(date, e) {
+  const d = day(date); d.diario = d.diario || [];
+  d.diario.push({ t: hm(), ...e, kcal: Math.round(e.kcal), p: Math.round((e.p || 0) * 10) / 10 });
+}
+function openFin(res) { ui.fin = res; openSheet(V.finSheet(res)); }
 
 // ───────── Acciones ─────────
 let picTimerI = null;
@@ -72,13 +101,88 @@ const actions = {
   semanaMenu(el) { ui.date.comida = addDays(ui.date.comida || today(), Number(el.dataset.n)); render(); },
   semanaCompra(el) { ui.compraManual = true; ui.date.comida = el.dataset.sat; render(); },
 
+  // Entreno (plan 10 km)
+  toggleSes(el) { const k = el.dataset.k; if (ui.open[k]) delete ui.open[k]; else ui.open[k] = true; render(); },
+  empezar(el) {
+    const s = sesByKey(el.dataset.k); if (!s) return;
+    if (Player.active()) { Player.reopen(); return toast('Ya tienes un entreno en marcha'); }
+    if (s.tipo === 'libre') return openFin({ manual: true, key: s.key, ses: s, min: s.min, resultado: '' });
+    Player.start(s);
+  },
+  minima(el) { const s = sesByKey(el.dataset.k); if (!s) return; if (Player.active()) return Player.reopen(); Player.start(PL.minimalOf(s)); },
+  minimaLibre(el) { if (Player.active()) return Player.reopen(); const m = PL.looseSession('min', el.dataset.v); Player.start({ ...m, key: `${today()}:min-${el.dataset.v}`, fecha: today(), slot: 'extra' }); },
+  marcarSes(el) { const s = sesByKey(el.dataset.k); if (!s) return; openFin({ manual: true, key: s.key, ses: s, min: s.min, resultado: '' }); },
+  deshacerSes(el) { const d = day(el.dataset.d); if (d.ses) delete d.ses[el.dataset.k]; commit('Sesión desmarcada'); },
+  volverEntreno() { Player.reopen(); },
+  verEntreno() { closeSheet(); ui.tabs.ejercicio = 'hoy'; ui.date.ejercicio = null; if (route() === 'ejercicio') render(); else location.hash = 'ejercicio'; },
+  mov(el) { openSheet(V.moveSheet(el.dataset.m)); },
+  wodSheet(el) { openSheet(V.wodSheet(el.dataset.id)); },
+  wodAhora(el) { closeSheet(); if (Player.active()) return Player.reopen(); Player.start(PL.looseSession('wod', el.dataset.id)); },
+  planSheet() { openSheet(V.planSheet()); },
+  mensajeVisto(el) { const m = state.mensajes[el.dataset.k]; if (m) m.visto = true; commit(); },
+
+  // Diario de comidas
+  irDiario() { closeSheet(); ui.tabs.comida = 'diario'; ui.date.comida = null; if (route() === 'comida') render(); else location.hash = 'comida'; setTimeout(() => $('#diarioTxt')?.focus(), 250); },
+  momento(el) { ui.draft.momento = el.dataset.v; render(); },
+  analizar() {
+    const txt = ($('#diarioTxt')?.value || '').trim();
+    if (!txt) { toast('Escribe lo que has comido'); return $('#diarioTxt')?.focus(); }
+    const r = DI.parse(txt);
+    ui.draft = { ...ui.draft, texto: txt, items: r.items, unknown: r.unknown };
+    render();
+  },
+  draftQty(el) { const i = Number(el.dataset.i); ui.draft.items[i] = DI.stepItem(ui.draft.items[i], Number(el.dataset.n)); render(); },
+  draftDel(el) { ui.draft.items.splice(Number(el.dataset.i), 1); render(); },
+  cancelarComida() { ui.draft = {}; render(); },
+  guardarComida() {
+    const dr = ui.draft; if (!dr.items) return;
+    const t = DI.totals(dr.items);
+    const date = ui.date.comida || today();
+    addDiary(date, { momento: dr.momento || DI.momentoAhora(), texto: dr.texto, items: dr.items, kcal: t.kcal, p: t.p, desconocido: dr.unknown || [] });
+    ui.draft = {};
+    commit(`📝 Anotado: ${t.kcal} kcal y ${t.p} g de proteína`);
+  },
+  comidaMenu(el) {
+    const r = L.recipe(el.dataset.id); if (!r) return;
+    const date = ui.date.comida || today();
+    const x = L.macros(r, L.dayFactor(date));
+    addDiary(date, { momento: el.dataset.s, texto: r.nombre, items: [{ id: 'receta:' + r.id, n: r.nombre, g: 0, kcal: x.kcal, p: x.p, txt: '1 ración del menú' }], kcal: x.kcal, p: x.p, src: 'menu', receta: r.id });
+    const d = day(date); d.comidas = d.comidas || {}; d.comidas[el.dataset.s] = 'ok';
+    ui.draft = {};
+    commit(`✓ ${r.nombre}: ${x.kcal} kcal`);
+  },
+  comidaManual(el) { openSheet(V.comidaManualSheet(el?.dataset?.v || '')); },
+  repetirComida(el) {
+    const x = DI.recientes(6)[Number(el.dataset.i)]; if (!x) return;
+    addDiary(ui.date.comida || today(), { momento: ui.draft.momento || DI.momentoAhora(), texto: x.texto, items: x.items, kcal: x.kcal, p: x.p, desconocido: x.desconocido || [] });
+    commit(`📝 Anotado otra vez: ${x.kcal} kcal`);
+  },
+  entrada(el) { openSheet(V.entradaSheet(el.dataset.d, Number(el.dataset.i))); },
+  repetirEntrada(el) {
+    const x = DI.entries(el.dataset.d)[Number(el.dataset.i)]; if (!x) return;
+    addDiary(today(), { momento: DI.momentoAhora(), texto: x.texto, items: x.items, kcal: x.kcal, p: x.p, desconocido: x.desconocido || [] });
+    closeSheet(); commit('📝 Añadido a hoy');
+  },
+  borrarEntrada(el) {
+    const d = day(el.dataset.d); const x = (d.diario || [])[Number(el.dataset.i)];
+    if (x?.src === 'menu' && d.comidas) { for (const [k, v] of Object.entries(d.comidas)) if (v === 'ok' && x.momento === k) delete d.comidas[k]; }
+    (d.diario || []).splice(Number(el.dataset.i), 1); closeSheet(); commit('Borrado');
+  },
+
   // Comida
   receta(el) { openSheet(V.recetaSheet(el.dataset.id, el.dataset.d || null)); },
   meal(el) {
     const d = day(el.dataset.d); d.comidas = d.comidas || {};
-    const v = el.dataset.v;
-    if (!v || d.comidas[el.dataset.s] === v) delete d.comidas[el.dataset.s]; else d.comidas[el.dataset.s] = v;
-    closeSheet(); commit(v === 'ok' ? '✓ Anotado. ¡Bien hecho!' : '');
+    const v = el.dataset.v, slot = el.dataset.s;
+    const off = !v || d.comidas[slot] === v;
+    if (off) delete d.comidas[slot]; else d.comidas[slot] = v;
+    // El menú cumplido también suma en el diario
+    d.diario = (d.diario || []).filter(x => !(x.src === 'menu' && x.momento === slot));
+    if (!off && v === 'ok') {
+      const r = L.recipe(L.menuFor(el.dataset.d)[slot]);
+      if (r) { const x = L.macros(r, L.dayFactor(el.dataset.d)); addDiary(el.dataset.d, { momento: slot, texto: r.nombre, items: [{ id: 'receta:' + r.id, n: r.nombre, g: 0, kcal: x.kcal, p: x.p, txt: '1 ración del menú' }], kcal: x.kcal, p: x.p, src: 'menu', receta: r.id }); }
+    }
+    closeSheet(); commit(v === 'ok' && !off ? '✓ Anotado también en el diario' : '');
   },
   cambiar(el) { openSheet(V.cambiarSheet(el.dataset.d, el.dataset.s)); },
   elegir(el) {
@@ -243,10 +347,11 @@ document.addEventListener('change', (ev) => {
     save(); el.closest('.shop-item').classList.toggle('checked', el.checked);
   } else if (el.dataset.change === 'recordatorio') {
     state.profile.recordatorios[el.dataset.k] = el.checked; save();
-  } else if (el.name === 'calidad') {
-    el.closest('.btn-row').querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c.contains(el)));
+  } else if (el.type === 'radio' && el.closest('.chip')) {
+    el.closest('.btn-row, .rpe').querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c.contains(el)));
   }
 });
+document.addEventListener('input', (ev) => { if (ev.target.id === 'diarioTxt') { ui.draft.texto = ev.target.value; if (ui.draft.items) { ui.draft.items = null; ui.draft.unknown = null; } } });
 
 // ───────── Formularios ─────────
 document.addEventListener('submit', async (ev) => {
@@ -257,10 +362,10 @@ document.addEventListener('submit', async (ev) => {
       const p = state.profile;
       Object.assign(p, { nombre: v.nombre.trim(), sexo: v.sexo, edad: toNum(v.edad), altura: toNum(v.altura), pesoInicial: toNum(v.pesoInicial), objetivo: toNum(v.objetivo), inicio: v.inicio || today(), dormir: v.dormir || p.dormir, despertar: v.despertar || p.despertar });
       p.kcal = L.suggestKcal(p); p.proteina = L.suggestProtein(p); p.onboarded = true;
+      state.vistos.v2 = true; state.plan.inicio = p.inicio;
       save(); render();
-      openSheet(`<h2>Tu plan está listo 🚀</h2><p>Calorías: <b>${p.kcal} kcal</b> al día, en 5 comidas.<br>Proteína: <b>${p.proteina} g</b> al día para conservar el músculo.<br>Ejercicio: <b>10 h</b> a la semana, con intensidad progresiva.</p>
-        <p class="small muted">Siguientes pasos: lee la captura de Zepp Life para registrar tu composición, conecta Health Connect y activa los recordatorios en Ajustes ⚙️.</p>
-        <button class="btn primary block" data-act="cerrar">Empezar</button>`);
+      openSheet(`<h2>Tu plan está listo 🚀</h2><p>Calorías: <b>${p.kcal} kcal</b> al día (algo más los días de entreno).<br>Proteína: <b>${p.proteina} g</b> al día para conservar el músculo.<br>Entreno: <b>plan de 10 km</b> con 2 WODs y core, unas 4 h a la semana.</p>
+        ${''}<p class="small muted">Elige la fecha de tu carrera y tu hora de entrenar:</p>${V.planSheet().replace(/^<h2>.*?<\/p>/s, '')}`);
       return;
     }
     case 'formBascula': {
@@ -323,11 +428,47 @@ document.addEventListener('submit', async (ev) => {
       commit('Ajustes guardados');
       return;
     }
+    case 'formFin': {
+      const r = ui.fin; if (!r) return closeSheet();
+      const vd = ui.date.ejercicio;
+      const date = r.manual && vd && vd < today() && diffDays(vd, today()) <= 7 ? vd : today();
+      const d = day(date); d.ses = d.ses || {};
+      const key = r.key || `${date}:x-${r.ses.id || 'libre'}-${Date.now() % 100000}`;
+      const rec = { hecho: true, t: hm(), min: toNum(v.min) || r.min || 0, rpe: toNum(v.rpe), dolor: toNum(v.dolor) || 0, km: toNum(v.km), res: v.res || r.resultado || '', nota: v.nota || '', tipo: r.ses.tipo, titulo: r.ses.nombre, emoji: r.ses.emoji, id: r.ses.id, slot: r.ses.slot || (r.key ? r.key.split(':')[1] : 'extra'), minima: !!r.ses.minima, parcial: !!r.parcial };
+      for (const k of Object.keys(rec)) if (rec[k] == null) delete rec[k];
+      d.ses[key] = rec; ui.fin = null;
+      closeSheet();
+      const pain = rec.dolor >= 4;
+      commit(pain ? '' : rec.minima ? '🔗 ¡Cadena salvada! Mañana, a por la sesión completa' : `💪 ¡Guardado! ${rec.min} min${rec.km ? ` · ${fNum(rec.km)} km` : ''}`);
+      if (pain) openSheet(`<h2>⚠️ Cuidado con ese dolor</h2><p>Mañana cambia la carrera por caminar, bici o movilidad. Si el dolor sigue más de 3 días, o cojeas, para y consúltalo.</p><p class="small muted">Con tu peso, rodillas, tibias y tendón de Aquiles son lo que más sufre al empezar. Bajar un poco el ritmo ahora te permite llegar a la carrera.</p><button class="btn primary block" data-act="cerrar">Entendido</button>`);
+      return;
+    }
+    case 'formPlan': {
+      if (!v.carrera) return;
+      Object.assign(state.plan, { carrera: v.carrera, hora: v.hora || state.plan.hora, nombreCarrera: (v.nombreCarrera || '').trim(), inicio: v.inicio || state.plan.inicio });
+      state.vistos.v2 = true;
+      closeSheet(); commit(`🏅 Plan guardado: ${PL.weekLabel(today())}, carrera el ${fDateShort(v.carrera)}`);
+      if (N.isNative() && !state.profile.notifActivas) { const r2 = await scheduleReminders(true); if (r2.startsWith('🔔')) { state.profile.notifActivas = true; save(); } }
+      return;
+    }
+    case 'formManual': {
+      const kcal = toNum(v.kcal) || 0, p = toNum(v.p) || 0;
+      const it = { id: 'manual', n: v.n.trim(), g: 0, kcal: Math.round(kcal), p, txt: 'a mano' };
+      if (ui.draft.items) {
+        ui.draft.items.push(it);
+        ui.draft.unknown = (ui.draft.unknown || []).filter(u => u !== v.n.trim());
+        closeSheet(); render(); return;
+      }
+      addDiary(ui.date.comida || today(), { momento: ui.draft.momento || DI.momentoAhora(), texto: it.n, items: [it], kcal, p });
+      closeSheet(); commit(`📝 ${it.n}: ${Math.round(kcal)} kcal`);
+      return;
+    }
     case 'formMenu': {
       try {
         const m = L.validateClaudeMenu(JSON.parse(v.json));
         state.menus[m.semana] = { dias: m.dias, nota: m.nota, recibido: m.recibido };
         Object.assign(state.recetasExtra, m.recetas);
+        if (m.mensaje) state.mensajes[m.semana] = { texto: m.mensaje, objetivo: m.objetivo, recibido: m.recibido };
         closeSheet(); commit(`🤖 Menú del ${fDateShort(m.semana)} cargado`);
       } catch (e) { toast(`No se pudo cargar: ${e.message}`); }
       return;
@@ -399,7 +540,9 @@ async function hcSync(silent = true) {
     for (const r of st) { const d = local(r.startTime); const o = r.metadata?.dataOrigin || 'x'; steps[d] = steps[d] || {}; steps[d][o] = (steps[d][o] || 0) + (r.count || 0); }
     for (const [d, o] of Object.entries(steps)) { const x = day(d); if (x.pasosManual) continue; x.habitos = x.habitos || {}; const v = Math.max(...Object.values(o)); if (x.habitos.pasos !== v) { x.habitos.pasos = v; changes++; } }
     state.hc.ultima = `${today()}T${hm()}`;
-    commit(silent ? '' : changes ? `🔄 Health Connect: ${changes} datos actualizados` : '🔄 Health Connect: todo al día');
+    // Solo repintar si ha cambiado algo: repintar sin necesidad te sacaba de donde estabas
+    if (changes || !silent) commit(silent ? '' : changes ? `🔄 Health Connect: ${changes} datos actualizados` : '🔄 Health Connect: todo al día');
+    else save();
   } catch (e) {
     if (!silent) toast(`Health Connect: ${e.message || e}`, 4000);
   } finally { hcBusy = false; }
@@ -424,8 +567,10 @@ async function buzonSync() {
     const nuevo = !state.menus[m.semana] || state.menus[m.semana].recibido !== (j.recibido || m.recibido);
     state.menus[m.semana] = { dias: m.dias, nota: m.nota, recibido: j.recibido || m.recibido };
     Object.assign(state.recetasExtra, m.recetas);
-    save(); render();
-    return nuevo ? `🤖 Menú del ${fDateShort(m.semana)} recibido` : 'Buzón al día ✓';
+    if (m.mensaje && (!state.mensajes[m.semana] || state.mensajes[m.semana].texto !== m.mensaje)) state.mensajes[m.semana] = { texto: m.mensaje, objetivo: m.objetivo, recibido: j.recibido || m.recibido };
+    save();
+    if (nuevo) render();
+    return nuevo ? `🤖 ${m.mensaje ? 'Revisión y menú' : 'Menú'} del ${fDateShort(m.semana)} recibido` : 'Buzón al día ✓';
   }
   return 'Resumen enviado. Aún no hay menú nuevo.';
 }
@@ -446,32 +591,75 @@ async function scheduleReminders(ask) {
   if (r.agua) { add(90, '💧 Agua', '¿Cómo vas con los vasos de agua?', { hour: 12, minute: 15 }); add(91, '💧 Agua', 'Un vaso de agua ahora suma.', { hour: 18, minute: 15 }); }
   if (r.picoteo) add(92, '🚫 Hora de picoteo', 'Si tienes hambre, tienes la merienda planificada. Si no, pulsa SOS.', at(p.horarios.merienda, 75));
   if (r.dormir) add(93, '📵 En 30 minutos a dormir', 'Pantallas fuera y a descansar.', at(p.dormir, -30));
-  if (r.semanal) { add(94, '📋 Informe semanal', 'Tu informe y el menú de la próxima semana están listos.', { weekday: 6, hour: 18, minute: 0 }); add(95, '🛒 Día de compra', 'Tu lista de la compra está en la app.', { weekday: 7, hour: 10, minute: 0 }); }
+  if (r.semanal) { add(94, '📋 Revisión semanal', 'Tu informe y la revisión de Claude están en la app.', { weekday: 6, hour: 19, minute: 30 }); add(95, '🛒 Día de compra', 'Tu lista de la compra está en la app.', { weekday: 7, hour: 10, minute: 0 }); }
+  // Entreno de los próximos 10 días, a la hora elegida
+  const addAt = (id, title, body, date, time) => { const [h, m] = time.split(':').map(Number); const at = new Date(`${date}T00:00:00`); at.setHours(h, m, 0, 0); if (at.getTime() > Date.now() + 60000) list.push({ id, title, body, schedule: { at, allowWhileIdle: true } }); };
+  const hora = state.plan.hora || '19:00';
+  if (r.entreno) {
+    for (let i = 0; i < 10; i++) {
+      const d = addDays(today(), i);
+      const ses = PL.plannedFor(d).filter(x => x.tipo !== 'libre' && !PL.isDone(x.key));
+      const pend = PL.pendingBefore(d).filter(x => x.tipo === 'carrera');
+      if (ses.length) addAt(300 + i, `${ses[0].emoji} Hoy toca: ${ses[0].nombre}`, `${PL.sessionLine(ses[0])}. Abre la app y pulsa Empezar.`, d, hora);
+      else if (i === 0 && pend.length) addAt(300 + i, `⏳ Tienes pendiente: ${pend[0].nombre}`, 'Si hoy puedes, hazla. Si no, la versión de 15 minutos.', d, hora);
+    }
+  }
+  // Rescate: a los 2 y 4 días sin entrenar
+  if (r.rescate) {
+    const last = PL.lastTrainingDate() || PL.planStart();
+    const [h, m] = hora.split(':').map(Number);
+    const t30 = `${String(Math.max(8, h - 1)).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    let d2 = addDays(last, 2); if (d2 < today()) d2 = today();
+    addAt(200, '🆘 Dos días sin entrenar', 'Hoy vale con 15 minutos. Abre la app y pulsa «Solo 15′». No rompas la cadena 🔗', d2, t30);
+    let d4 = addDays(last, 4); if (d4 <= d2) d4 = addDays(d2, 2);
+    addAt(201, '🔗 ¿Retomamos?', 'Una semana sin entrenar se recupera en dos días. Empieza hoy con 15 minutos.', d4, t30);
+  }
   const n = await N.notifReplace(list);
   return `🔔 ${n} recordatorios programados`;
 }
 
 // ───────── Arranque ─────────
+function migrate() {
+  if ((state.version || 1) < 2) {
+    state.version = 2;
+    if (state.profile.onboarded) { state.profile.kcal = L.suggestKcal(state.profile); state.ajustes.push({ fecha: today(), de: null, a: state.profile.kcal, motivo: 'versión 2: 5 días de entreno' }); }
+    state.profile.recordatorios.entreno = true; state.profile.recordatorios.rescate = true;
+    save();
+  }
+}
+function typing() { const a = document.activeElement; return a && view.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); }
 async function init() {
   await load();
+  migrate();
   applyTheme();
   ui.date.comida = ui.date.ejercicio = ui.date.habitos = null;
+  restoreUI();
+  Player.setup({ finish: openFin, change: () => render() });
   render();
   L.checkBadges(); save();
   if (state.profile.onboarded) {
+    if (!Player.restore() && !state.vistos.v2) { openSheet(V.novedadesSheet()); state.vistos.v2 = true; save(); }
     setTimeout(() => hcSync(true), 800);
     setTimeout(() => buzonAuto(), 2500);
   }
-  N.onResume(() => { render(); hcSync(true); buzonAuto(); });
+  N.onResume(() => {
+    Player.onResume();
+    if (!typing() && !Player.isOpen()) render();
+    hcSync(true); buzonAuto();
+  });
+  N.onPause(() => Player.onPause());
   N.onBack(() => {
+    if (Player.isOpen()) return Player.minimize();
     if (!$('#sheet').hidden) return closeSheet();
     if (route() !== 'inicio') { location.hash = 'inicio'; return; }
     N.exitApp();
   });
+  // El contador del aviso de entreno minimizado
+  setInterval(() => { const b = document.getElementById('plBannerT'); if (b && Player.active()) { const tmp = document.createElement('div'); tmp.innerHTML = Player.bannerHTML(); const nb = tmp.querySelector('#plBannerT'); if (nb) b.textContent = nb.textContent; } }, 1000);
   // reprograma recordatorios al abrir (por si cambió el horario), sin volver a pedir permiso
   if (state.profile.notifActivas) setTimeout(() => scheduleReminders(false).catch(() => {}), 3000);
 }
 init();
 
 // Para pruebas en el navegador
-window.HS = { state: () => state, render, actions, L };
+window.HS = { state: () => state, render, actions, L, PL, DI, Player, ui };

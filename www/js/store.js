@@ -6,7 +6,7 @@ const KEY = 'hs.v1';
 
 export function defaultState() {
   return {
-    version: 1,
+    version: 2,
     profile: {
       onboarded: false,
       nombre: '',
@@ -21,7 +21,7 @@ export function defaultState() {
       horarios: { desayuno: '08:30', media: '11:00', comida: '14:30', merienda: '17:00', cena: '20:30' },
       dormir: '23:30',
       despertar: '07:30',
-      recordatorios: { comidas: true, pesaje: true, pausas: true, agua: true, dormir: true, picoteo: true, semanal: true },
+      recordatorios: { comidas: true, pesaje: true, pausas: true, agua: true, dormir: true, picoteo: true, semanal: true, entreno: true, rescate: true },
       tema: 'auto',
       buzonUrl: '',
     },
@@ -38,6 +38,10 @@ export function defaultState() {
     hc: { conectado: false, ultima: null },
     buzon: { ultima: null },
     informes: {},    // sábado → informe ya visto
+    plan: { carrera: '2027-02-07', inicio: today(), hora: '19:00', nombreCarrera: '' }, // plan de 10 km
+    entreno: { activo: null, voz: true }, // sesión en marcha en el modo entreno
+    mensajes: {},    // sábado → mensaje semanal de Claude { texto, recibido, visto }
+    vistos: {},      // avisos de novedades ya vistos
   };
 }
 
@@ -48,7 +52,9 @@ function merge(base, data) {
   out.profile = { ...base.profile, ...(data.profile || {}) };
   out.profile.horarios = { ...base.profile.horarios, ...((data.profile || {}).horarios || {}) };
   out.profile.recordatorios = { ...base.profile.recordatorios, ...((data.profile || {}).recordatorios || {}) };
-  for (const k of ['days', 'logros', 'menus', 'recetasExtra', 'compra', 'favoritas', 'descartadas', 'informes']) out[k] = data[k] || {};
+  for (const k of ['days', 'logros', 'menus', 'recetasExtra', 'compra', 'favoritas', 'descartadas', 'informes', 'mensajes', 'vistos']) out[k] = data[k] || {};
+  out.plan = { ...base.plan, ...(data.plan || {}) };
+  out.entreno = { ...base.entreno, ...(data.entreno || {}) };
   for (const k of ['tests', 'ajustes']) out[k] = data[k] || [];
   out.hc = { ...base.hc, ...(data.hc || {}) };
   out.estudio = { ...base.estudio, ...(data.estudio || {}) };

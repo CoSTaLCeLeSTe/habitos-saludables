@@ -3,11 +3,14 @@ import { state, peekDay } from './store.js';
 import * as L from './logic.js';
 import { D, SLOTS } from './logic.js';
 import { lineChart, sparkline } from './charts.js';
-import { esc, fNum, fInt, fSigned, fHours, fHoursDec, fDateLong, fDateShort, fDow, fDowShort, today, addDays, diffDays, mondayOf, saturdayOf, range, hm, dow } from './util.js';
+import { esc, fNum, fInt, fSigned, fHours, fHoursDec, fDateLong, fDateShort, fDow, fDowShort, today, addDays, diffDays, mondayOf, saturdayOf, range, hm, dow, sum } from './util.js';
 import { isNative } from './native.js';
+import * as PL from './plan.js';
+import * as DI from './diario.js';
 
-export const ui = { tabs: { comida: 'hoy', ejercicio: 'hoy', progreso: 'peso' }, date: { comida: null, ejercicio: null, habitos: null } };
+export const ui = { tabs: { comida: 'diario', ejercicio: 'hoy', progreso: 'peso' }, date: { comida: null, ejercicio: null, habitos: null }, open: {}, draft: {} };
 const dayOf = (k) => ui.date[k] || today();
+const nums = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
 
 function dayNav(key) {
   const d = dayOf(key), t = today();
@@ -76,13 +79,12 @@ export function inicio() {
   const compDate = comp.map(c => c.last?.date).filter(Boolean).sort().pop();
   const grasaKg = compDate ? L.fatKg(compDate) : null;
   const firstFat = L.metricSeries('grasa')[0];
-  const m = L.menuFor(t), meals = peekDay(t).comidas || {};
-  const nextSlot = SLOTS.find(s => !meals[s.id]);
-  const ses = L.sessionsFor(t), sesDone = (peekDay(t).sesiones || []).filter(s => s?.hecho).length;
   const hv = peekDay(t).habitos || {};
   const sueno = peekDay(t).sueno;
   const pic = peekDay(t).picoteos || [];
-  const wkEx = L.weekExerciseMinutes(t), wkSt = L.weekStudyMinutes(t), wkPg = L.weekReadingPages(t);
+  const wkSt = L.weekStudyMinutes(t), wkPg = L.weekReadingPages(t);
+  const ws = PL.weekStats(t);
+  const food = DI.dayTotals(t), target = L.dayTarget(t);
   const free = L.freeMealUsed(t);
   const showReport = dow(t) === 5 || dow(t) === 6 || dow(t) === 0;
   const spark = L.weighIns().slice(-14).map(w => ({ v: w.peso }));
@@ -90,9 +92,13 @@ export function inicio() {
   const us = unlockKey ? L.unlockStatus(unlockKey) : null;
 
   return `
-  <div class="eyebrow" style="margin-top:6px">${t < p.inicio ? `Empiezas el ${fDateLong(p.inicio)}` : `Día ${L.daysSinceStart()} · Semana ${L.weekNo(t)}`}</div>
+  <div class="eyebrow" style="margin-top:6px">${t < p.inicio ? `Empiezas el ${fDateLong(p.inicio)}` : `Día ${L.daysSinceStart()} del cambio · ${esc(PL.weekLabel(t))} del plan`}</div>
   <h1 class="page-title">${greeting()}${p.nombre ? `, ${esc(p.nombre.split(' ')[0])}` : ''} 👋</h1>
   <div class="quote">${esc(L.quoteOfDay())}</div>
+  ${mensajeCard()}
+  ${raceCard()}
+
+  <div class="card food-card clickable" data-act="irDiario"><div class="row between"><div><div class="eyebrow">Comida de hoy</div><div style="font-family:var(--serif);font-size:18px;font-weight:600;margin-top:2px">${food.n ? `${fInt(food.kcal)} de ${fInt(target)} kcal` : 'Aún no has anotado nada'}</div><div class="small muted">${food.n ? `${food.p} de ${p.proteina} g de proteína · ${target - food.kcal >= 0 ? `te quedan ${fInt(target - food.kcal)} kcal` : `${fInt(food.kcal - target)} kcal de más`}` : 'Escríbelo como me lo dirías y lo calculo'}</div></div><button class="btn small primary" data-act="irDiario">＋ Anotar</button></div>${bar(food.kcal / target * 100)}</div>
 
   <div class="card hero">
     <div class="row between"><div class="eyebrow">${lw?.date === t ? 'Peso de hoy' : lw ? `Último peso · ${fDateShort(lw.date)}` : 'Peso de partida'}</div>${spark.length > 1 ? sparkline(spark) : ''}</div>
@@ -129,8 +135,6 @@ export function inicio() {
 
   <div class="section-title"><h2>Hoy</h2></div>
   <div class="list">
-    <a class="item clickable" href="#comida" style="text-decoration:none;color:inherit"><div class="emoji">🍽️</div><div class="body"><div class="title">Comidas ${L.mealsDone(t)}/5</div><div class="meta">${nextSlot ? `Siguiente: ${esc(nextSlot.nombre)} · ${esc(L.recipe(m[nextSlot.id])?.nombre || '')}` : 'Día de menú completo 👏'}</div></div><span class="chev">›</span></a>
-    <a class="item clickable" href="#ejercicio" style="text-decoration:none;color:inherit"><div class="emoji">🏋️</div><div class="body"><div class="title">Entrenamiento ${sesDone}/${ses.length}</div><div class="meta">${t < p.inicio ? `El plan empieza el ${fDateShort(p.inicio)}` : esc(ses.map(s => `${L.sessionInfo(s.tipo).nombre.split(' ·')[0]} ${s.min}′`).join(' · ') || 'Descanso')}</div></div><span class="chev">›</span></a>
     <div class="item"><div class="emoji">💧</div><div class="body"><div class="title">Agua ${hv.agua || 0}/10 vasos</div><div class="meta">2,5 L al día</div></div><button class="round-btn primary" data-act="inc" data-h="agua" data-n="1">+</button></div>
     <div class="item"><div class="emoji">🧍</div><div class="body"><div class="title">Pausas activas ${hv.pausas || 0}/6</div><div class="meta">Levántate 3–5 min cada hora</div></div><button class="round-btn primary" data-act="inc" data-h="pausas" data-n="1">+</button></div>
     <div class="item clickable" data-act="sueno"><div class="emoji">😴</div><div class="body"><div class="title">${sueno?.horas ? `Sueño ${fHours(sueno.horas * 60)}` : 'Anota cómo has dormido'}</div><div class="meta">${sueno?.horas ? `Calidad ${'★'.repeat(sueno.calidad || 0)}${'☆'.repeat(5 - (sueno.calidad || 0))}` : 'Hora de acostarte, de levantarte y calidad'}</div></div><span class="chev">›</span></div>
@@ -139,7 +143,7 @@ export function inicio() {
 
   <div class="section-title"><h2>Esta semana</h2><button class="link" data-act="informe">📋 Informe</button></div>
   <div class="grid2">
-    <div class="kpi"><div class="label">🏋️ Ejercicio</div><div class="value num">${fNum(wkEx / 60)}<small>/ 10 h</small></div>${bar(wkEx / 6)}</div>
+    <div class="kpi"><div class="label">🏃 Entreno</div><div class="value num">${ws.done}<small>/ ${ws.total} sesiones</small></div>${bar(ws.total ? ws.done / ws.total * 100 : 0)}</div>
     <div class="kpi"><div class="label">📚 Estudio</div><div class="value num">${fNum(wkSt / 60)}<small>/ 10 h</small></div>${bar(wkSt / 6, 'gold')}</div>
     <div class="kpi"><div class="label">📖 Lectura</div><div class="value num">${fInt(wkPg)}<small>/ 140 págs</small></div>${bar(wkPg / 1.4)}</div>
     <div class="kpi"><div class="label">✅ Hábitos</div><div class="value num">${L.weekHabitPct(t)}<small>%</small></div>${bar(L.weekHabitPct(t))}</div>
@@ -150,11 +154,98 @@ export function inicio() {
   `;
 }
 
+function raceCard() {
+  const t = today(), dr = PL.daysToRace(t);
+  const w = PL.weekData(t);
+  const st = PL.weekStats(t), racha = PL.weekStreak(t);
+  const todays = PL.plannedFor(t).filter(s => s.tipo !== 'libre');
+  const pend = PL.pendingBefore(t);
+  const next = todays.find(s => s.clave && !PL.isDone(s.key)) || pend.find(s => s.tipo === 'carrera') || pend[0] || todays.find(s => !PL.isDone(s.key)) || null;
+  const doneToday = todays.filter(s => PL.isDone(s.key));
+  const wn = Math.max(0, Math.min(9, w.post ? 9 : w.n));
+  const segs = nums(1, 9).map(i => `<i class="${i < wn ? 'done' : i === wn ? 'cur' : ''}"></i>`).join('');
+  const nwt = PL.daysWithoutTraining(t);
+  const rescue = nwt >= 2 && t >= addDays(PL.planStart(), 2);
+  return `<div class="card race">
+    <div class="row between"><div><div class="eyebrow">${esc(state.plan.nombreCarrera || 'Tu carrera de 10 km')}</div><h3 style="margin:2px 0 0">${dr > 0 ? `Faltan ${dr} días` : dr === 0 ? '¡Hoy es el día! 🏅' : 'Carrera hecha 🏅'}</h3></div><div class="race-wk">${esc(PL.weekLabel(t))}</div></div>
+    <div class="race-bar">${segs}</div>
+    ${rescue ? `<div class="race-rescue">🆘 Llevas ${nwt} días sin entrenar. Hoy vale con 15 minutos: no rompas la cadena.</div>` : ''}
+    ${next ? `<div class="race-next"><div class="ses-emoji">${next.emoji}</div><div style="flex:1;min-width:0"><div class="tiny" style="opacity:.8">${next.fecha < t ? `Pendiente del ${fDow(next.fecha)}` : 'Hoy toca'}</div><div style="font-weight:600">${esc(next.nombre)}</div><div class="small" style="opacity:.85">${esc(PL.sessionLine(next))}</div></div></div>
+      <div class="btn-row" style="margin-top:10px"><button class="btn race-go" data-act="empezar" data-k="${next.key}">▶ Empezar</button><button class="btn small race-ghost" data-act="minima" data-k="${next.key}">⏱ Solo 15′</button><button class="btn small race-ghost" data-act="verEntreno">Ver plan</button></div>`
+      : doneToday.length ? `<div class="race-next"><div class="ses-emoji">✅</div><div style="flex:1"><div style="font-weight:600">Hecho por hoy: ${esc(doneToday.map(s => s.nombre).join(' y '))}</div><div class="small" style="opacity:.85">Descansa, come bien y a por la siguiente.</div></div></div>`
+      : `<div class="race-next"><div class="ses-emoji">🌿</div><div style="flex:1"><div style="font-weight:600">Hoy descanso</div><div class="small" style="opacity:.85">${rescue ? 'O haz 15 minutos para retomar.' : 'Un paseo también suma.'}</div></div>${rescue ? '<button class="btn small race-go" data-act="minimaLibre" data-v="carrera">15′</button>' : ''}</div>`}
+    <div class="small" style="margin-top:10px;opacity:.85">📆 ${st.done} de ${st.total} sesiones clave esta semana${racha ? ` · 🔗 ${racha} semana${racha > 1 ? 's' : ''} cumplida${racha > 1 ? 's' : ''}` : ''}</div>
+  </div>`;
+}
+function mensajeCard() {
+  const ks = Object.keys(state.mensajes || {}).sort();
+  const k = ks[ks.length - 1]; if (!k) return '';
+  const m = state.mensajes[k];
+  if (!m?.texto || m.visto || diffDays(k, today()) > 10) return '';
+  return `<div class="card msg"><div class="eyebrow">🤖 Revisión de Claude · semana del ${fDateShort(k)}</div><p style="margin:8px 0 0;white-space:pre-line">${esc(m.texto)}</p>${m.objetivo ? `<div class="note" style="margin-top:10px">🎯 ${esc(m.objetivo)}</div>` : ''}<div class="btn-row" style="margin-top:10px"><button class="btn small" data-act="mensajeVisto" data-k="${k}">Entendido 👍</button></div></div>`;
+}
+
 // ═════════════ COMIDA ═════════════
 export function comida() {
-  return `<h1 class="page-title">Alimentación 🥗</h1><p class="page-sub">${fInt(state.profile.kcal)} kcal y ${state.profile.proteina} g de proteína al día · 5 comidas</p>
-  ${seg('comida', [['hoy', 'Día'], ['semana', 'Semana'], ['compra', 'Compra'], ['recetas', 'Recetas']])}
-  ${({ hoy: comidaDia, semana: comidaSemana, compra: comidaCompra, recetas: comidaRecetas })[ui.tabs.comida]()}`;
+  if (!['diario', 'hoy', 'semana', 'compra', 'recetas'].includes(ui.tabs.comida)) ui.tabs.comida = 'diario';
+  return `<h1 class="page-title">Alimentación 🥗</h1><p class="page-sub">${fInt(state.profile.kcal)} kcal (+ entreno) y ${state.profile.proteina} g de proteína al día</p>
+  ${seg('comida', [['diario', 'Diario'], ['hoy', 'Menú'], ['semana', 'Semana'], ['compra', 'Compra'], ['recetas', 'Recetas']])}
+  ${({ diario: comidaDiario, hoy: comidaDia, semana: comidaSemana, compra: comidaCompra, recetas: comidaRecetas })[ui.tabs.comida]()}`;
+}
+function draftHTML(dr) {
+  if (!dr.items) return '';
+  const t = DI.totals(dr.items);
+  const M = DI.MOMENTOS.find(m => m[0] === (dr.momento || DI.momentoAhora()));
+  return `<div class="draft">
+    ${dr.items.length ? dr.items.map((it, i) => `<div class="draft-row"><div class="body"><div class="title">${esc(it.n)}</div><div class="meta num">${esc(it.txt)} · ${it.kcal} kcal · ${fNum(it.p, 0)} g prot.</div></div>
+      <div class="qty"><button class="round-btn sm" data-act="draftQty" data-i="${i}" data-n="-1">−</button><button class="round-btn sm" data-act="draftQty" data-i="${i}" data-n="1">+</button><button class="round-btn sm ghost" data-act="draftDel" data-i="${i}" aria-label="Quitar">✕</button></div></div>`).join('') : '<p class="small muted" style="margin:6px 0">No he reconocido ningún alimento. Prueba con otras palabras o añádelo a mano.</p>'}
+    ${dr.unknown?.length ? `<div class="unk">❓ No sé calcular: ${dr.unknown.map(u => `<button class="chip sm" data-act="comidaManual" data-v="${esc(u)}">${esc(u)} ＋</button>`).join(' ')}<div class="tiny muted" style="margin-top:4px">Pulsa para añadirlo a mano, o guárdalo igual: el viernes lo reviso.</div></div>` : ''}
+    <div class="row between" style="margin-top:10px"><div class="num"><b>${t.kcal} kcal</b> · ${t.p} g proteína</div></div>
+    <div class="btn-row" style="margin-top:10px"><button class="btn primary" data-act="guardarComida">Guardar en ${esc(M[1].toLowerCase())}</button><button class="btn small ghost" data-act="cancelarComida">Cancelar</button></div></div>`;
+}
+function comidaDiario() {
+  const d = dayOf('comida');
+  const tot = DI.dayTotals(d), target = L.dayTarget(d), bonus = L.dayBonus(d);
+  const left = target - tot.kcal, pct = Math.min(100, tot.kcal / target * 100);
+  const dr = ui.draft;
+  const mom = dr.momento || DI.momentoAhora();
+  const e = DI.entries(d);
+  const slot = SLOTS.find(s => s.id === mom);
+  const r = slot ? L.recipe(L.menuFor(d)[slot.id]) : null;
+  const rx = r ? L.macros(r, L.dayFactor(d)) : null;
+  const rec = DI.recientes(6);
+  const groups = DI.MOMENTOS.map(([id, n, em]) => ({ id, n, em, list: e.map((x, i) => ({ ...x, i })).filter(x => x.momento === id) })).filter(g => g.list.length);
+  return `${dayNav('comida')}
+  <div class="card"><div class="row"><div class="ring" style="--p:${pct}"><span class="num">${fInt(tot.kcal)}</span></div>
+    <div style="flex:1"><div class="eyebrow">${d === today() ? 'Hoy llevas' : 'Ese día'}</div><div style="font-family:var(--serif);font-size:19px;font-weight:600">${tot.n ? left >= 0 ? `Te quedan ${fInt(left)} kcal` : `${fInt(-left)} kcal por encima` : 'Sin anotar todavía'}</div>
+    <div class="small muted">Objetivo ${fInt(target)} kcal${bonus.kcal ? ` · +${bonus.kcal} por ${bonus.why}` : ''}</div></div></div>
+    <div class="row between small" style="margin-top:12px"><span>🥩 Proteína</span><span class="num"><b>${tot.p}</b> / ${state.profile.proteina} g</span></div>${bar(tot.p / state.profile.proteina * 100, 'gold')}</div>
+  <div class="card diario-in">
+    <div class="eyebrow">¿Qué has comido?</div>
+    <div class="chips-scroll">${DI.MOMENTOS.map(([id, n, em]) => `<button class="chip ${mom === id ? 'on' : ''}" data-act="momento" data-v="${id}">${em} ${n}</button>`).join('')}</div>
+    <textarea id="diarioTxt" class="diario-txt" rows="3" placeholder="Escríbelo como me lo dirías: «2 huevos revueltos, una tostada con aceite y un café con leche». También puedes dictarlo con el micrófono del teclado.">${esc(dr.texto || '')}</textarea>
+    <div class="btn-row"><button class="btn primary" data-act="analizar">Calcular</button>${r ? `<button class="btn small" data-act="comidaMenu" data-id="${r.id}" data-s="${slot.id}">${r.emoji} Lo del menú · ${rx.kcal} kcal</button>` : ''}<button class="btn small ghost" data-act="comidaManual">✏️ A mano</button></div>
+    ${draftHTML(dr)}
+  </div>
+  ${rec.length && !dr.items ? `<div class="section-title" style="margin-top:14px"><h2>Repetir</h2></div><div class="chips-wrap">${rec.map((x, i) => `<button class="chip" data-act="repetirComida" data-i="${i}">${esc(x.texto.length > 34 ? x.texto.slice(0, 32) + '…' : x.texto)} · ${x.kcal}</button>`).join('')}</div>` : ''}
+  ${groups.length ? groups.map(g => `<div class="shop-sec">${g.em} ${g.n} · ${fInt(sum(g.list.map(x => x.kcal)))} kcal</div><div class="list">${g.list.map(x => `<div class="item clickable" data-act="entrada" data-d="${d}" data-i="${x.i}"><div class="body"><div class="title" style="font-weight:500">${esc(x.texto)}</div><div class="meta">${x.t || ''}${x.desconocido?.length ? ' · ❓ pendiente de revisar' : ''}</div></div><div class="num" style="text-align:right"><b>${x.kcal}</b><div class="tiny muted">${fNum(x.p, 0)} g prot.</div></div></div>`).join('')}</div>`).join('')
+    : `<div class="card flat empty"><span class="e">📝</span>Anota lo que comes y sabrás al momento cuánto llevas. El viernes reviso tu semana.</div>`}
+  <p class="tiny muted" style="margin:8px 4px 0">Son estimaciones con raciones caseras. Si pesas algo, escribe los gramos («150 g de arroz») y será más exacto.</p>`;
+}
+export function entradaSheet(d, i) {
+  const x = DI.entries(d)[i]; if (!x) return '';
+  const M = DI.MOMENTOS.find(m => m[0] === x.momento) || DI.MOMENTOS[5];
+  return `<h2>${M[2]} ${esc(M[1])}</h2><p class="small muted" style="margin:2px 0 12px">${fDateShort(d)}${x.t ? ` · ${x.t}` : ''} · «${esc(x.texto)}»</p>
+  <div class="list">${(x.items || []).map(it => `<div class="shop-item"><span class="name">${esc(it.n)}<div class="tiny muted">${esc(it.txt || '')}</div></span><span class="qty">${it.kcal} kcal · ${fNum(it.p, 0)} g</span></div>`).join('')}</div>
+  ${x.desconocido?.length ? `<div class="note">❓ Sin calcular: ${esc(x.desconocido.join(', '))}. Lo reviso el viernes.</div>` : ''}
+  <div class="row between" style="margin:12px 2px"><b class="num">${x.kcal} kcal · ${fNum(x.p, 0)} g proteína</b></div>
+  <div class="btn-row"><button class="btn small" data-act="repetirEntrada" data-d="${d}" data-i="${i}">↻ Repetir hoy</button><button class="btn small ghost" data-act="borrarEntrada" data-d="${d}" data-i="${i}" style="color:var(--bad)">Borrar</button></div>`;
+}
+export function comidaManualSheet(nombre = '') {
+  return `<h2>✏️ Añadir a mano</h2><p class="small muted" style="margin:2px 0 12px">Mira la etiqueta o pon una estimación.</p>
+  <form id="formManual"><label class="field"><span>Qué</span><input name="n" value="${esc(nombre)}" required></label>
+  <div class="fields2"><label class="field"><span>Calorías</span><input name="kcal" type="number" inputmode="numeric" required></label><label class="field"><span>Proteína (g)</span><input name="p" type="text" inputmode="decimal" value="0"></label></div>
+  <button class="btn primary block" type="submit">Añadir</button></form>`;
 }
 function comidaDia() {
   const d = dayOf('comida');
@@ -246,15 +337,125 @@ export function cambiarSheet(d, slot) {
 }
 
 // ═════════════ EJERCICIO ═════════════
+const TIPO_TXT = { carrera: 'Carrera', wod: 'WOD', core: 'Core y movilidad', libre: 'Opcional' };
 export function ejercicio() {
   const d = dayOf('ejercicio');
-  const b = L.blockFor(d);
-  const wk = L.weekExerciseMinutes(d), plan = L.plannedWeekMinutes(d);
-  return `<h1 class="page-title">Entrenamiento 🏋️</h1><p class="page-sub">${esc(b.nombre)} · ${esc(b.intensidad)}</p>
-  <div class="card"><div class="row"><div class="ring" style="--p:${Math.min(100, wk / 6)}"><span class="num">${fNum(wk / 60, 1)} h</span></div><div style="flex:1"><div class="eyebrow">Esta semana (lunes a domingo)</div><div style="font-family:var(--serif);font-size:20px;font-weight:600">${fHours(wk)} de 10 h</div><div class="small muted">Plan de la semana: ${fHours(plan)}</div></div></div></div>
+  if (!['hoy', 'semana', 'plan', 'wods', 'registro'].includes(ui.tabs.ejercicio)) ui.tabs.ejercicio = 'hoy';
+  const w = PL.weekData(d), st = PL.weekStats(d), dr = PL.daysToRace();
+  const racha = PL.weekStreak();
+  const msg = st.total && st.done >= st.total ? 'Semana completa 🏆' : st.done >= st.total - 1 && st.total ? 'Semana cumplida 💪' : st.done ? 'Vas sumando 🔥' : 'Empieza la semana ✨';
+  return `<h1 class="page-title">Entrenamiento 🏃</h1>
+  <p class="page-sub">${esc(PL.weekLabel(d))} · ${esc(w.nombre)}${dr > 0 ? ` · carrera en ${dr} días` : dr === 0 ? ' · ¡hoy es la carrera!' : ''}</p>
+  <div class="card"><div class="row"><div class="ring" style="--p:${st.total ? st.done / st.total * 100 : 0}"><span class="num">${st.done}/${st.total}</span></div>
+    <div style="flex:1"><div class="eyebrow">Sesiones clave de la semana</div><div style="font-family:var(--serif);font-size:19px;font-weight:600">${msg}</div>
+    <div class="small muted">${fHours(st.minutes)} entrenados${racha ? ` · 🔗 ${racha} semana${racha > 1 ? 's' : ''} cumplida${racha > 1 ? 's' : ''} seguidas` : ''}</div></div></div>
+    <div class="note" style="margin-top:12px">🎯 ${esc(w.foco)}</div></div>
+  ${seg('ejercicio', [['hoy', 'Hoy'], ['semana', 'Semana'], ['plan', 'Plan 10K'], ['wods', 'WODs'], ['registro', 'Registro']])}
+  ${({ hoy: ejHoy, semana: ejSemana, plan: ejPlan, wods: ejWods, registro: ejRegistro })[ui.tabs.ejercicio]()}`;
+}
+function recLine(rec) {
+  return [`${rec.min} min`, rec.km ? `${fNum(rec.km)} km` : '', rec.rpe ? `esfuerzo ${rec.rpe}/10` : '', rec.res ? esc(rec.res) : '', rec.minima ? 'versión mínima' : '', rec.dolor >= 4 ? '⚠️ dolor' : ''].filter(Boolean).join(' · ');
+}
+export function sessionCard(s, compact = false) {
+  const rec = PL.record(s.key), done = rec?.hecho;
+  const open = ui.open[s.key];
+  const kicker = `${fDowShort(s.fecha)} · ${TIPO_TXT[s.tipo] || ''}${s.sub === 'series' ? ' · series' : s.slot === 'larga' ? ' · tirada larga' : ''}`;
+  const actions = done ? `<div class="ses-done">✅ Hecha${rec.fecha !== s.fecha ? ` el ${fDow(rec.fecha)}` : ''} · ${recLine(rec)} <button class="link" data-act="deshacerSes" data-k="${s.key}" data-d="${rec.fecha}">Deshacer</button></div>`
+    : s.tipo === 'libre' ? `<div class="btn-row" style="margin-top:10px"><button class="btn small" data-act="marcarSes" data-k="${s.key}">✓ Anotar lo que hice</button></div>`
+    : `<div class="btn-row" style="margin-top:12px"><button class="btn primary" data-act="empezar" data-k="${s.key}">▶ Empezar</button><button class="btn small ghost" data-act="minima" data-k="${s.key}">⏱ Solo 15′</button><button class="btn small ghost" data-act="marcarSes" data-k="${s.key}">✓ Ya la hice</button></div>`;
+  return `<div class="ses ses-${s.tipo} ${done ? 'done' : ''}">
+    <div class="ses-head" data-act="toggleSes" data-k="${s.key}"><div class="ses-emoji">${s.emoji}</div>
+      <div class="ses-body"><div class="ses-kicker">${kicker}</div><div class="ses-title">${esc(s.nombre)}</div><div class="ses-desc">${esc(PL.sessionLine(s))}</div></div>
+      <span class="chev">${open ? '▴' : '▾'}</span></div>
+    ${actions}
+    ${open ? `<div class="ses-detail">${sessionDetail(s)}</div>` : ''}</div>`;
+}
+function sessionDetail(s) {
+  if (s.tipo === 'carrera') {
+    const pasos = s.pasos;
+    const first = pasos[0], last = pasos[pasos.length - 1];
+    return `<p class="small" style="margin:0 0 8px">${first[0] === 'calentar' ? `${PL.durShort(first[1])} caminando rápido · ` : ''}${esc(s.desc)}${last[0] === 'enfriar' ? ` · ${PL.durShort(last[1])} caminando` : ''}</p>
+    <p class="small muted" style="margin:0 0 8px">Total ${s.min}′, de ellos ${s.troteMin}′ trotando. El modo entreno te avisa con voz y vibración en cada cambio, también con el móvil bloqueado.</p>
+    <ul class="small tips">${D.plan.consejosCarrera.slice(0, 3).map(t => `<li>${esc(t)}</li>`).join('')}</ul>`;
+  }
+  if (s.tipo === 'libre') return `<p class="small muted" style="margin:0">${esc(s.desc)}</p>`;
+  return `<p class="small muted" style="margin:0 0 8px">${esc(s.desc)} · unos ${s.min}′</p>` + PL.describeBlocks(s).map(b => `<div class="blk"><div class="blk-t">${esc(b.t)}</div><div class="blk-l">${b.l.map((x, i) => `<span>${esc(x)}${b.movs?.[i] ? ` <button class="mini-i" data-act="mov" data-m="${b.movs[i]}" aria-label="Cómo se hace">ⓘ</button>` : ''}</span>`).join('')}</div></div>`).join('');
+}
+function rescueCard() {
+  const n = PL.daysWithoutTraining();
+  if (n < 2 || today() < addDays(PL.planStart(), 2)) return '';
+  return `<div class="card rescue"><div class="row"><div style="font-size:28px">🆘</div><div style="flex:1"><div style="font-weight:600">Llevas ${n} días sin entrenar</div><div class="small">Hoy vale con 15 minutos. Lo importante es no romper la cadena.</div></div></div>
+  <div class="btn-row" style="margin-top:10px"><button class="btn small primary" data-act="minimaLibre" data-v="carrera">🏃 15′ de carrera</button><button class="btn small" data-act="minimaLibre" data-v="wod">⚡ 15′ de WOD</button></div></div>`;
+}
+function ejHoy() {
+  const d = dayOf('ejercicio');
+  const list = PL.plannedFor(d);
+  const pend = d === today() ? PL.pendingBefore(d) : [];
+  const ses = peekDay(d).ses || {};
+  const otras = Object.entries(ses).filter(([k, r]) => r?.hecho && !list.some(s => s.key === k) && !pend.some(s => s.key === k));
+  const extra = peekDay(d).extra || [];
+  const training = list.some(s => s.tipo === 'carrera' || s.tipo === 'wod');
+  return `${dayNav('ejercicio')}
+  ${d === today() ? rescueCard() : ''}
+  ${list.length ? list.map(s => sessionCard(s)).join('') : `<div class="card flat empty"><span class="e">🌿</span>${d < PL.planStart() ? 'El plan empieza el ' + fDateShort(PL.planStart()) : 'Día de descanso. Caminar un rato también suma.'}</div>`}
+  ${pend.length ? `<div class="section-title"><h2>Pendientes de esta semana</h2></div><p class="small muted" style="margin:-4px 2px 10px">${pend.length > 1 ? 'No intentes hacerlas todas: elige una (mejor una carrera) y sigue con el plan.' : 'Aún estás a tiempo de hacerla esta semana.'}</p>${pend.map(s => sessionCard(s)).join('')}` : ''}
+  ${otras.length || extra.length ? `<div class="section-title"><h2>También ${d === today() ? 'hoy' : 'este día'}</h2></div><div class="list">${otras.map(([k, r]) => `<div class="item"><div class="emoji">${r.emoji || '✨'}</div><div class="body"><div class="title">${esc(r.titulo || 'Sesión')}</div><div class="meta">${recLine(r)}</div></div><button class="btn small ghost" data-act="deshacerSes" data-k="${k}" data-d="${d}">Quitar</button></div>`).join('')}${extra.map((x, j) => `<div class="item"><div class="emoji">${L.sessionInfo(x.tipo).emoji}</div><div class="body"><div class="title">${esc(L.sessionInfo(x.tipo).nombre)}</div><div class="meta">${x.min} min${x.nota ? ` · ${esc(x.nota)}` : ''}</div></div><button class="btn small ghost" data-act="borrarExtra" data-d="${d}" data-j="${j}">Quitar</button></div>`).join('')}</div>` : ''}
+  <div class="btn-row" style="margin-top:4px"><button class="btn small" data-act="extra" data-d="${d}">＋ Otra actividad</button><button class="btn small" data-act="tab" data-k="ejercicio" data-v="wods">⚡ Elegir un WOD</button></div>
+  ${training ? `<div class="card flat" style="margin-top:14px"><div class="eyebrow">Comer para entrenar</div><p class="small" style="margin:6px 0 0">🍌 60–90 min antes: algo ligero (plátano, tostada, yogur). 🥩 En la hora siguiente: proteína e hidratos (por ejemplo, pollo con arroz o un yogur proteico con fruta). 💧 Bebe agua antes y después.</p></div>` : ''}`;
+}
+function ejSemana() {
+  const mon = mondayOf(dayOf('ejercicio'));
+  const ws = PL.weekSessions(mon);
+  return `<p class="small muted" style="margin:0 2px 10px">Cada sesión tiene un día sugerido, pero vale cualquier día de su semana.</p>` + range(mon, addDays(mon, 6)).map(d => {
+    const list = ws.filter(s => s.fecha === d);
+    const mins = L.exerciseMinutes(d);
+    return `<div class="card ${d === today() ? 'today' : ''}" data-act="irDiaEj" data-d="${d}" style="cursor:pointer"><div class="row between"><div class="cap" style="font-family:var(--serif);font-weight:600">${fDow(d)} ${fDateShort(d).split(' ')[0]}${d === today() ? ' · hoy' : ''}</div><span class="tiny muted num">${mins ? fHours(mins) : ''}</span></div>
+    <div class="small" style="margin-top:6px">${list.map(s => { const r = PL.record(s.key); return `<div>${r?.hecho ? '✅' : d < today() && s.clave ? '⏳' : '⬜'} ${s.emoji} ${esc(s.nombre)} · ${s.min}′${r?.hecho && r.fecha !== d ? ` <span class="muted">(hecha el ${fDowShort(r.fecha)})</span>` : ''}</div>`; }).join('') || '<span class="muted">Descanso</span>'}</div></div>`;
+  }).join('');
+}
+function ejPlan() {
+  const cur = PL.weekData(today()).n;
+  const P = D.plan;
+  const race = PL.raceDate();
+  return `<div class="card accent"><div class="eyebrow">La carrera</div><h3 style="margin:4px 0 4px">${esc(state.plan.nombreCarrera || 'Carrera de 10 km')} 🏅</h3>
+    <p class="small" style="margin:0 0 10px;opacity:.9">${fDateLong(race)}${PL.daysToRace() > 0 ? ` · faltan ${PL.daysToRace()} días` : ''}. Estrategia: 8′ trotando + 1′ andando hasta la meta. Si la tirada de 10 km de la semana 7 sale cómoda, puedes probar 10′ + 1′.</p>
+    <button class="btn small" data-act="planSheet" style="background:var(--surface);color:var(--ink);border-color:transparent">Cambiar fecha u hora</button></div>
+  <div class="table-wrap"><table><thead><tr><th>Sem.</th><th>Martes</th><th>Jueves</th><th>Domingo</th></tr></thead><tbody>
+  ${P.semanas.map(w => `<tr class="${w.n === cur ? 'cur' : ''}"><td><b>${w.n}</b><div class="tiny muted">${esc(w.nombre)}</div></td>${['r1', 'r2', 'larga'].map(k => `<td class="small">${esc(shortRun(w[k]))}<div class="tiny muted">${w[k].tipo === 'carrera' ? '10 km' : `${w[k].min}′ · ${w[k].troteMin}′ trote`}</div></td>`).join('')}</tr>`).join('')}
+  </tbody></table></div>
+  <p class="tiny muted" style="margin:6px 4px 0">Se lee «minutos trotando / minutos andando». Cada sesión lleva además 5′ andando al principio y al final.</p>
+  <div class="section-title"><h2>Semana tipo</h2></div>
+  <div class="list">${[['Lunes', '🏋️', 'WOD de fuerza', '35–45′'], ['Martes', '⚡', 'Carrera: series', '35–50′'], ['Miércoles', '🧘', 'Core y movilidad', '20′'], ['Jueves', '🏃', 'Carrera: rodaje', '35–45′'], ['Viernes', '🔥', 'WOD metcon', '30–40′'], ['Sábado', '🌿', 'Libre activo (opcional)', '—'], ['Domingo', '🛣️', 'Tirada larga', '40–90′']].map(([d, e, n, m]) => `<div class="item"><div class="emoji">${e}</div><div class="body"><div class="title">${n}</div><div class="meta">${d}</div></div><span class="small muted num">${m}</span></div>`).join('')}</div>
+  <div class="section-title"><h2>Reglas de oro</h2></div>
+  <div class="card"><ul class="small tips" style="margin:0">${P.consejosCarrera.map(t => `<li>${esc(t)}</li>`).join('')}<li>Si un día no puedes, la sesión queda pendiente para otro día de la semana. Si no hay tiempo, haz la versión de 15 minutos.</li></ul></div>`;
+}
+function shortRun(r) {
+  if (r.tipo === 'carrera') return 'Carrera 🏅 8′/1′';
+  return r.desc.replace(/ · .*$/, '').replace(/ × /g, '×').replace(/ (trotando|trote suave|trote) \+ /g, '/').replace(/ ritmo vivo \+ /g, ' vivo/').replace(/ vivo \+ /g, ' vivo/').replace(/ andando\)/g, ')');
+}
+function ejWods() {
+  const P = D.plan;
+  const row = (id, W, tag) => `<div class="item clickable" data-act="wodSheet" data-id="${id}"><div class="emoji">${W.emoji}</div><div class="body"><div class="title">${esc(W.nombre)}</div><div class="meta">${esc(W.formato)} · ${esc(W.foco)}</div></div>${tag ? `<span class="tag">${tag}</span>` : ''}<span class="chev">›</span></div>`;
+  return `<p class="small muted" style="margin:0 2px 10px">Adaptados a tu material: mancuernas, TRX, gomas, minibandas, barras de flexiones y rueda. Sin saltos fuertes para cuidar rodillas y tobillos mientras corres.</p>
+  <div class="section-title"><h2>Lunes · fuerza</h2></div><div class="list">${P.wodLunes.map(id => row(id, P.wods[id])).join('')}</div>
+  <div class="section-title"><h2>Viernes · metcon</h2></div><div class="list">${P.wodViernes.map(id => row(id, P.wods[id])).join('')}</div>
+  <div class="section-title"><h2>Miércoles · core y movilidad</h2></div><div class="list">${Object.entries(P.core).map(([id, W]) => row(id, W)).join('')}</div>
+  <div class="section-title"><h2>Movimientos</h2></div><div class="chips-wrap">${Object.entries(P.moves).filter(([, m]) => m.como).map(([id, m]) => `<button class="chip" data-act="mov" data-m="${id}">${esc(m.n)}</button>`).join('')}</div>`;
+}
+function ejRegistro() {
+  const h = PL.history();
+  const ses = h.filter(x => !x.extra);
+  const runs = ses.filter(x => x.tipo === 'carrera');
+  const km = sum(runs.map(x => x.km || 0));
+  const month = today().slice(0, 7);
+  const minMes = sum(h.filter(x => x.fecha.startsWith(month)).map(x => x.min || 0));
+  const largas = runs.filter(x => x.slot === 'larga').slice(0, 12).reverse();
+  return `<div class="grid3" style="margin-bottom:12px"><div class="kpi"><div class="label">Sesiones</div><div class="value num" style="font-size:20px">${ses.length}</div></div><div class="kpi"><div class="label">Km anotados</div><div class="value num" style="font-size:20px">${fNum(km)}</div></div><div class="kpi"><div class="label">Este mes</div><div class="value num" style="font-size:20px">${fNum(minMes / 60, 1)}<small>h</small></div></div></div>
+  ${largas.length > 1 ? `<div class="card"><h3>Tiradas largas</h3>${lineChart({ series: [{ name: 'Minutos', color: 'var(--s-weight)', points: largas.map(x => ({ date: x.fecha, v: x.min })) }], unit: ' min', height: 150, dec: 0, yPad: 5 })}</div>` : ''}
+  ${h.length ? `<div class="list">${h.slice(0, 40).map(x => `<div class="item"><div class="emoji">${x.emoji || L.sessionInfo(x.tipo || 'otro').emoji}</div><div class="body"><div class="title">${esc(x.extra ? L.sessionInfo(x.tipo || 'otro').nombre : x.titulo || L.sessionInfo(x.tipo || 'otro').nombre)}</div><div class="meta">${fDateShort(x.fecha)} · ${x.extra ? `${x.min} min${x.nota ? ` · ${esc(x.nota)}` : ''}` : recLine(x)}</div>${x.nota && !x.extra ? `<div class="tiny muted">${esc(x.nota)}</div>` : ''}</div></div>`).join('')}</div>` : `<div class="card flat empty"><span class="e">📒</span>Aquí verás cada sesión que termines.</div>`}
+  <div class="section-title"><h2>Tests y desbloqueos</h2></div>
   ${unlockCards()}
-  ${seg('ejercicio', [['hoy', 'Día'], ['semana', 'Semana'], ['tabla', 'Tabla'], ['tests', 'Tests']])}
-  ${({ hoy: ejDia, semana: ejSemana, tabla: ejTabla, tests: ejTests })[ui.tabs.ejercicio]()}`;
+  ${ejTests()}`;
 }
 function unlockCards() {
   return ['skate', 'surf'].map(k => {
@@ -265,48 +466,6 @@ function unlockCards() {
     return `<div class="card flat"><div class="unlock"><div class="big" style="filter:grayscale(1);opacity:.6">${e}</div><div style="flex:1"><div class="row between"><div style="font-weight:600">${k === 'skate' ? 'Skate' : 'Surf'} 🔒</div><span class="tag">${cw ? `faltan ${fNum(Math.max(0, cw - u.kg + 0.1))} kg` : ''}</span></div>
     <div class="lock-steps muted"><div>${u.pesoOk ? '✅' : '⬜'} Bajo ${u.kg} kg tres mañanas seguidas (${Math.min(3, u.streak)}/3)</div><div>${u.testOk ? '✅' : '⬜'} ${k === 'skate' ? 'Test base' : 'Test de surf'} superado</div></div></div></div></div>`;
   }).join('');
-}
-function routineHTML(code, d) {
-  const r = D.routines[code];
-  return r.items.map(id => { const e = D.exercises[id]; return `<div class="ex"><div class="row between"><div class="t">${e.emoji} ${esc(e.nombre)}</div><span class="tag num">${esc(L.prescription(id, d))}</span></div><div class="d">${esc(e.como)}</div><div class="tiny muted">🧰 ${esc(e.material)}</div><div class="o">⚠️ ${esc(e.ojo)}</div></div>`; }).join('')
-    + `<p class="tiny muted" style="margin:8px 0 0">Descanso entre series: ${esc(L.blockFor(d).descanso)}. Elige un peso con el que te sobren 2–3 repeticiones; cuando te sobren más, sube.</p>`;
-}
-function ejDia() {
-  const d = dayOf('ejercicio');
-  const ses = L.sessionsFor(d);
-  const st = peekDay(d).sesiones || [];
-  const extra = peekDay(d).extra || [];
-  const list = ses.map((s, i) => {
-    const info = L.sessionInfo(s.tipo);
-    const done = st[i]?.hecho;
-    const min = st[i]?.min ?? s.min;
-    const detail = s.tipo.startsWith('fuerza:') ? routineHTML(s.tipo.split(':')[1], d)
-      : s.tipo === 'movilidad' ? `<ul style="margin:6px 0 0;padding-left:18px" class="small">${D.mobility.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
-    return `<div class="session ${done ? 'done' : ''}"><div class="head"><div class="emoji">${info.emoji}</div><div class="body" style="flex:1"><div class="title" style="font-weight:600">${esc(info.nombre)}</div><div class="meta small muted">${min} min${s.nota ? ` · ${esc(s.nota)}` : ''}</div></div>
-      <button class="check ${done ? 'on' : ''}" data-act="sesion" data-d="${d}" data-i="${i}" aria-label="Hecho">${done ? '✓' : ''}</button></div>
-      <div class="row" style="margin-top:8px;gap:6px"><button class="btn small" data-act="sesionMin" data-d="${d}" data-i="${i}" data-n="-5">−5′</button><span class="num small" style="min-width:52px;text-align:center">${min} min</span><button class="btn small" data-act="sesionMin" data-d="${d}" data-i="${i}" data-n="5">+5′</button></div>
-      ${detail ? `<details style="margin-top:8px"><summary class="small" style="color:var(--brand);font-weight:600">Ver ejercicios ▾</summary>${detail}</details>` : ''}</div>`;
-  }).join('');
-  return `${dayNav('ejercicio')}
-  ${ses.length ? `<div class="list">${list}</div>` : `<div class="card flat empty"><span class="e">🌿</span>${d < state.profile.inicio ? 'El plan empieza el ' + fDateShort(state.profile.inicio) : 'Día de descanso'}</div>`}
-  ${extra.length ? `<div class="list">${extra.map((x, j) => `<div class="item"><div class="emoji">${L.sessionInfo(x.tipo).emoji}</div><div class="body"><div class="title">${esc(L.sessionInfo(x.tipo).nombre)}</div><div class="meta">${x.min} min${x.nota ? ` · ${esc(x.nota)}` : ''}</div></div><button class="btn small ghost" data-act="borrarExtra" data-d="${d}" data-j="${j}">Quitar</button></div>`).join('')}</div>` : ''}
-  <button class="btn block" data-act="extra" data-d="${d}">＋ Añadir otra actividad</button>`;
-}
-function ejSemana() {
-  const mon = mondayOf(dayOf('ejercicio'));
-  return range(mon, addDays(mon, 6)).map(d => {
-    const ses = L.sessionsFor(d), st = peekDay(d).sesiones || [];
-    return `<div class="card" data-act="irDiaEj" data-d="${d}" style="cursor:pointer"><div class="row between"><div class="cap" style="font-family:var(--serif);font-weight:600">${fDow(d)} ${fDateShort(d).split(' ')[0]}${d === today() ? ' · hoy' : ''}</div><span class="tiny muted num">${fHours(L.exerciseMinutes(d))}</span></div>
-    <div class="small" style="margin-top:6px">${ses.map((s, i) => `<div>${st[i]?.hecho ? '✅' : '⬜'} ${esc(L.sessionInfo(s.tipo).nombre)} · ${s.min}′</div>`).join('') || '<span class="muted">—</span>'}</div></div>`;
-  }).join('');
-}
-function ejTabla() {
-  const d = dayOf('ejercicio');
-  const b = L.blockFor(d);
-  return `<p class="small muted" style="margin:0 2px 10px">Bloque actual: ${esc(b.nombre)} · ${b.series} series · descanso ${esc(b.descanso)}.</p>` +
-    Object.entries(D.routines).map(([code, r]) => `<div class="section-title"><h2>${esc(r.nombre)}</h2></div><div class="table-wrap"><table><thead><tr><th>Ejercicio</th><th class="n">Series × reps</th><th>Material</th></tr></thead><tbody>${r.items.map(id => { const e = D.exercises[id]; return `<tr><td>${e.emoji} ${esc(e.nombre)}</td><td class="n">${esc(L.prescription(id, d))}</td><td class="small">${esc(e.material)}</td></tr>`; }).join('')}</tbody></table></div>`).join('') +
-    `<div class="section-title"><h2>Movilidad (10–20 min)</h2></div><div class="list">${D.mobility.map(x => `<div class="item"><div class="emoji">🧘</div><div class="body">${esc(x)}</div></div>`).join('')}</div>
-    <div class="section-title"><h2>Semana tipo</h2></div><div class="table-wrap"><table><thead><tr><th>Día</th><th>Sesiones</th></tr></thead><tbody>${[1, 2, 3, 4, 5, 6, 0].map(w => `<tr><td class="cap">${['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'][w]}</td><td class="small">${(b.dias[String(w)] || []).map(([t, m]) => `${esc(L.sessionInfo(t).nombre)} ${m}′`).join(' · ')}</td></tr>`).join('')}</tbody></table></div>`;
 }
 function ejTests() {
   const due = L.nextTestDue();
@@ -322,11 +481,58 @@ export function testSheet(tipo) {
   <button class="btn primary block" type="submit">Guardar test</button></form>`;
 }
 export function extraSheet(d) {
-  const tipos = [['caminar', 'Caminar 🚶'], ['fuerza:A', 'Fuerza 🏋️'], ['movilidad', 'Movilidad 🧘'], ['skate', 'Skate 🛹'], ['surf', 'Surf 🏄'], ['libre', 'Bici, natación u otra ⚡']];
+  const tipos = [['caminar', 'Caminar 🚶'], ['carrera', 'Carrera libre 🏃'], ['wod', 'WOD o fuerza 🏋️'], ['movilidad', 'Movilidad 🧘'], ['bici', 'Bici 🚴'], ['nadar', 'Nadar 🏊'], ['skate', 'Skate 🛹'], ['surf', 'Surf 🏄'], ['libre', 'Otra ⚡']];
   return `<h2>Añadir actividad</h2><form id="formExtra" data-d="${d}"><label class="field"><span>Tipo</span><select name="tipo">${tipos.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>
   <label class="field"><span>Minutos</span><input name="min" type="number" inputmode="numeric" value="30" min="5" max="400"></label>
-  <label class="field"><span>Nota (opcional)</span><input name="nota" placeholder="Ruta, sensaciones…"></label>
+  <label class="field"><span>Nota (opcional)</span><input name="nota" placeholder="Ruta, km, sensaciones…"></label>
   <button class="btn primary block" type="submit">Guardar</button></form>`;
+}
+export function finSheet(r) {
+  const run = r.ses.tipo === 'carrera';
+  return `<h2>${r.manual ? `${r.ses.emoji || '✅'} Anotar sesión` : r.parcial ? 'Sesión guardada 👍' : '¡Sesión completada! 🎉'}</h2><p class="small muted" style="margin:2px 0 12px">${esc(r.ses.nombre)}${r.ses.minima ? ' · versión mínima: la cadena sigue viva 🔗' : ''}</p>
+  <form id="formFin">
+    <div class="fields2"><label class="field"><span>Minutos</span><input name="min" type="number" inputmode="numeric" value="${r.min}"></label>
+    ${run ? `<label class="field"><span>Km (opcional)</span><input name="km" type="text" inputmode="decimal" placeholder="Samsung Health"></label>` : `<label class="field"><span>Resultado</span><input name="res" value="${esc(r.resultado || '')}" placeholder="Rondas o tiempo"></label>`}</div>
+    <div class="field"><span>¿Cómo de duro ha sido?</span><div class="rpe">${nums(1, 10).map(n => `<label class="chip"><input type="radio" name="rpe" value="${n}" hidden>${n}</label>`).join('')}</div><div class="tiny muted" style="margin-top:4px">1–3 suave · 4–6 moderado · 7–8 duro · 9–10 al límite</div></div>
+    <div class="field"><span>¿Algún dolor?</span><div class="btn-row"><label class="chip on"><input type="radio" name="dolor" value="0" checked hidden>Nada</label><label class="chip"><input type="radio" name="dolor" value="2" hidden>Molestia leve</label><label class="chip"><input type="radio" name="dolor" value="5" hidden>Dolor de verdad</label></div></div>
+    <label class="field"><span>Nota (opcional)</span><input name="nota" placeholder="Sensaciones, ruta, ritmo…"></label>
+    <button class="btn primary block" type="submit">Guardar</button>
+    ${r.parcial || r.manual ? '' : '<p class="tiny muted" style="text-align:center;margin:8px 0 0">Guárdala aunque no rellenes nada más.</p>'}
+  </form>`;
+}
+export function wodSheet(id) {
+  const W = D.plan.wods[id] || D.plan.core[id];
+  const s = { tipo: D.plan.wods[id] ? 'wod' : 'core', bloques: W.bloques, vol: 1 };
+  return `<h2>${W.emoji} ${esc(W.nombre)}</h2><p class="small muted" style="margin:2px 0 12px">${esc(W.formato)} · ${esc(W.foco)} · unos ${PL.estimateMin(s)}′</p>
+  ${PL.describeBlocks(s).map(b => `<div class="blk"><div class="blk-t">${esc(b.t)}</div><div class="blk-l">${b.l.map((x, i) => `<span>${esc(x)}${b.movs?.[i] ? ` <button class="mini-i" data-act="mov" data-m="${b.movs[i]}">ⓘ</button>` : ''}</span>`).join('')}</div></div>`).join('')}
+  <button class="btn primary block" data-act="wodAhora" data-id="${id}" style="margin-top:12px">▶ Hacerlo ahora</button>
+  <p class="tiny muted" style="text-align:center;margin:8px 0 0">Si es tu WOD de hoy, empiézalo desde la pestaña Hoy para que cuente en el plan.</p>`;
+}
+export function moveSheet(id) {
+  const m = PL.move(id);
+  return `<h2>${esc(m.n)}</h2><p style="margin:8px 0 10px">${esc(m.como)}</p>${m.facil ? `<div class="note">🪶 Más fácil: ${esc(m.facil)}</div>` : ''}`;
+}
+export function planSheet() {
+  const p = state.plan;
+  return `<h2>🏅 Tu plan de 10 km</h2><p class="small muted" style="margin:2px 0 12px">El plan cuenta las semanas hacia atrás desde la carrera.</p>${planForm(p)}`;
+}
+function planForm(p, submit = 'Guardar') {
+  return `<form id="formPlan"><div class="fields2"><label class="field"><span>Fecha de la carrera</span><input name="carrera" type="date" value="${p.carrera}" required></label><label class="field"><span>Hora de entrenar</span><input name="hora" type="time" value="${p.hora}"></label></div>
+  <label class="field"><span>Nombre de la carrera (opcional)</span><input name="nombreCarrera" value="${esc(p.nombreCarrera || '')}" placeholder="Carrera popular…"></label>
+  <label class="field"><span>Empiezas el plan</span><input name="inicio" type="date" value="${p.inicio}"></label>
+  <button class="btn primary block" type="submit">${submit}</button></form>`;
+}
+export function novedadesSheet() {
+  const p = state.profile;
+  return `<h2>Hábitos Saludables 2 🏃</h2><p class="small muted" style="margin:2px 0 10px">Prioridad: el deporte. Esto es lo nuevo:</p>
+  <div class="list">
+    <div class="item"><div class="emoji">🏅</div><div class="body"><div class="title">Plan de 10 km en 9 semanas</div><div class="meta">Carrera y caminata 3 días, 2 WODs con tu material y 20′ de core.</div></div></div>
+    <div class="item"><div class="emoji">▶️</div><div class="body"><div class="title">Modo entreno</div><div class="meta">Te guía paso a paso con voz y vibración. La pantalla no se apaga y ya no vuelve al menú anterior.</div></div></div>
+    <div class="item"><div class="emoji">📝</div><div class="body"><div class="title">Diario de comidas</div><div class="meta">Escribe lo que comes como lo dirías y calcula calorías y proteína al momento.</div></div></div>
+    <div class="item"><div class="emoji">🆘</div><div class="body"><div class="title">Rescate</div><div class="meta">Si pasan 2 días sin entrenar, te aviso con una sesión de 15 minutos.</div></div></div>
+  </div>
+  <p class="small" style="margin:4px 0 12px">🔥 Tus calorías pasan a <b>${fInt(p.kcal)} kcal</b> (+100 los días de entreno y +250 el de la tirada larga), porque ahora entrenas 5 días.</p>
+  ${planForm(state.plan, 'Empezar el plan 🚀')}`;
 }
 
 // ═════════════ HÁBITOS ═════════════
@@ -430,7 +636,7 @@ function progHist() {
 
 // ═════════════ HOJAS COMUNES ═════════════
 export function quickSheet() {
-  const q = [['bascula', '⚖️', 'Báscula'], ['ocr', '📷', 'Leer captura'], ['picoteo', '🆘', 'Ganas de picar'], ['extra', '🏋️', 'Ejercicio'], ['estudioManual', '📚', 'Estudio'], ['lecturaSheet', '📖', 'Lectura'], ['sueno', '😴', 'Sueño'], ['incAgua', '💧', '+1 vaso de agua'], ['incPausa', '🧍', '+1 pausa activa']];
+  const q = [['irDiario', '📝', 'Anotar comida'], ['verEntreno', '🏃', 'Entreno de hoy'], ['bascula', '⚖️', 'Báscula'], ['ocr', '📷', 'Leer captura'], ['picoteo', '🆘', 'Ganas de picar'], ['extra', '🏋️', 'Otra actividad'], ['estudioManual', '📚', 'Estudio'], ['sueno', '😴', 'Sueño'], ['incAgua', '💧', '+1 vaso de agua']];
   return `<h2>Registrar</h2><div class="quick-grid">${q.map(([a, e, n]) => `<button class="quick" data-act="${a}"><span class="e">${e}</span>${n}</button>`).join('')}</div>`;
 }
 export function basculaSheet(d, v = {}, aviso = '') {
@@ -465,14 +671,17 @@ export function informeSheet() {
   <div class="list">
   ${row('⚖️', 'Peso (primer y último pesaje)', r.pesoIni ? `${fNum(r.pesoIni)} → ${fNum(r.pesoFin)} kg` : '—')}
   ${row('📉', 'Media de la semana frente a la anterior', r.mediaPeso && r.mediaPrev ? fSigned(r.mediaPeso - r.mediaPrev) + ' kg' : '—')}
-  ${row('🍽️', 'Comidas cumplidas', `${r.meals}/${r.mealsMax}`)}
+  ${row('🏃', 'Sesiones clave del plan', `${r.clave.done}/${r.clave.total}`)}
+  ${row('⏱️', 'Ejercicio', fHours(r.ex) + (r.km ? ` · ${fNum(r.km)} km` : ''))}
+  ${row('📝', 'Días con el diario de comidas', `${r.diarioDias}/7`)}
+  ${row('🔥', 'Media anotada', r.kcalMedia ? `${fInt(r.kcalMedia)} kcal · ${fInt(r.protMedia)} g prot.` : '—')}
   ${row('🚫', 'Picoteos', `${r.picoteosComidos} de ${r.picoteos} ganas`)}
-  ${row('🏋️', 'Ejercicio', fHours(r.ex))}
   ${row('📚', 'Estudio', fHours(r.est))}
   ${row('📖', 'Lectura', `${r.pag} págs`)}
   ${row('😴', 'Sueño medio', r.sueno ? fHours(r.sueno * 60) : '—')}
   ${row('✅', 'Hábitos', `${r.hab} %`)}
   </div>
+  ${r.dolor?.length ? `<div class="note" style="margin-bottom:10px">⚠️ Has anotado dolor en: ${esc(r.dolor.join(', '))}. Si se repite en el mismo sitio, baja el ritmo y consúltalo.</div>` : ''}
   ${r.topMotivo ? `<p class="small">🔎 Tus ganas de picar suelen llegar hacia las <b>${r.topHora}</b>, sobre todo por <b>${esc(r.topMotivo.toLowerCase())}</b>.</p>` : ''}
   <div class="card ${r.consejo.tipo === 'mantener' ? '' : 'accent'}"><div class="eyebrow">Calorías</div><p style="margin:6px 0 10px">${esc(r.consejo.texto)}</p>${r.consejo.kcal !== state.profile.kcal ? `<button class="btn small" data-act="aplicarKcal" data-v="${r.consejo.kcal}" style="background:var(--surface);color:var(--ink)">Aplicar ${r.consejo.kcal} kcal</button>` : ''}</div>
   ${r.foco ? `<div class="card"><div class="eyebrow">Objetivo para la próxima semana</div><p style="margin:6px 0 0">🎯 Mejorar ${esc(r.foco)}.</p></div>` : ''}
@@ -496,8 +705,11 @@ export function ajustes(hcStatus = '') {
     <div class="btn-row"><button class="btn primary" type="submit">Guardar</button><button class="btn" type="button" data-act="sugerirKcal">Recalcular calorías</button></div>
   </form>
 
+  <div class="section-title"><h2>🏅 Plan de 10 km</h2></div>
+  <div class="card">${planForm(state.plan)}</div>
+
   <div class="section-title"><h2>🔔 Recordatorios</h2></div>
-  <div class="list">${sw('pesaje', '⚖️ Pesarte al levantarte')}${sw('comidas', '🍽️ Horas de las comidas')}${sw('pausas', '🧍 Pausas activas (lunes a viernes)')}${sw('agua', '💧 Agua')}${sw('picoteo', '🚫 Hora típica de picoteo')}${sw('dormir', '📵 Media hora antes de dormir')}${sw('semanal', '📋 Informe del viernes y compra del sábado')}</div>
+  <div class="list">${sw('entreno', '🏃 Entreno del día (a tu hora de entrenar)')}${sw('rescate', '🆘 Rescate si llevas 2 días sin entrenar')}${sw('pesaje', '⚖️ Pesarte al levantarte')}${sw('comidas', '🍽️ Horas de las comidas')}${sw('pausas', '🧍 Pausas activas (lunes a viernes)')}${sw('agua', '💧 Agua')}${sw('picoteo', '🚫 Hora típica de picoteo')}${sw('dormir', '📵 Media hora antes de dormir')}${sw('semanal', '📋 Informe del viernes y compra del sábado')}</div>
   <button class="btn block primary" data-act="programar">Activar recordatorios</button>
 
   <div class="section-title"><h2>❤️ Health Connect</h2></div>
@@ -515,7 +727,7 @@ export function ajustes(hcStatus = '') {
   <div class="btn-row"><button class="btn small" data-act="exportar">Exportar copia</button><button class="btn small" data-act="importar">Importar copia</button></div>
   <div class="field" style="margin-top:12px"><span>Tema</span><div class="btn-row">${[['auto', 'Automático'], ['light', 'Claro'], ['dark', 'Oscuro']].map(([v, l]) => `<button class="chip ${p.tema === v ? 'on' : ''}" data-act="tema" data-v="${v}">${l}</button>`).join('')}</div></div>
   <button class="btn ghost" data-act="borrarTodo" style="color:var(--bad);padding-left:0">Borrar todos los datos</button></div>
-  <p class="tiny muted" style="text-align:center;margin:18px 0 4px">Hábitos Saludables · versión 1.0</p>`;
+  <p class="tiny muted" style="text-align:center;margin:18px 0 4px">Hábitos Saludables · versión 2</p>`;
 }
 export function pegarMenuSheet() {
   return `<h2>📥 Menú de Claude</h2><p class="small muted" style="margin:2px 0 12px">Pega el JSON que te ha dado Claude con el menú de la semana.</p>

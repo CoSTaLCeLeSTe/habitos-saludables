@@ -36,9 +36,11 @@ edit('app/src/main/AndroidManifest.xml', s => {
     'android.permission.health.READ_STEPS',
     'android.permission.POST_NOTIFICATIONS',
     'android.permission.SCHEDULE_EXACT_ALARM',
+    'android.permission.USE_EXACT_ALARM',
+    'android.permission.VIBRATE',
     'android.permission.RECEIVE_BOOT_COMPLETED',
   ].map(p => `    <uses-permission android:name="${p}" />`).join('\n');
-  const queries = `    <queries>\n        <package android:name="com.google.android.apps.healthdata" />\n        <intent>\n            <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />\n        </intent>\n    </queries>`;
+  const queries = `    <queries>\n        <package android:name="com.google.android.apps.healthdata" />\n        <intent>\n            <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />\n        </intent>\n        <intent>\n            <action android:name="android.intent.action.TTS_SERVICE" />\n        </intent>\n    </queries>`;
   s = mustReplace(s, '<application', `${perms}\n${queries}\n\n    <application`, '<application');
   s = mustReplace(s, /(<category android:name="android.intent.category.LAUNCHER"\s*\/>\s*<\/intent-filter>)/,
     `$1\n            <intent-filter>\n                <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />\n            </intent-filter>`, 'intent-filter LAUNCHER');
@@ -49,7 +51,7 @@ edit('app/src/main/AndroidManifest.xml', s => {
 // 3) Versión y firma
 edit('app/build.gradle', s => {
   s = mustReplace(s, /versionCode\s+\d+/, `versionCode ${run}`, 'versionCode');
-  s = mustReplace(s, /versionName\s+"[^"]*"/, `versionName "1.0.${run}"`, 'versionName');
+  s = mustReplace(s, /versionName\s+"[^"]*"/, `versionName "2.0.${run}"`, 'versionName');
   s = mustReplace(s, /\n(\s*)buildTypes\s*\{/, `\n$1signingConfigs {\n$1    release {\n$1        storeFile file("\${rootDir}/../signing/habitos.keystore")\n$1        storePassword "habitos2026"\n$1        keyAlias "habitos"\n$1        keyPassword "habitos2026"\n$1    }\n$1}\n$1buildTypes {`, 'buildTypes');
   s = mustReplace(s, /buildTypes\s*\{\s*release\s*\{/, m => `${m}\n            signingConfig signingConfigs.release`, 'release');
   return s;

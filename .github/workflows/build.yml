@@ -38,8 +38,8 @@ jobs:
       - name: Publicar la APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: Hábitos Saludables 1.0.${{ github.run_number }}
+          tag_name: v2.0.${{ github.run_number }}
+          name: Hábitos Saludables 2.0.${{ github.run_number }}
           body: |
             APK para Android. Descárgala desde el móvil e instálala (permite instalar apps de origen desconocido si te lo pide).
             Las actualizaciones se instalan encima sin perder datos.

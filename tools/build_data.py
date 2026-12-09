@@ -487,15 +487,25 @@ QUOTES = [
     "La motivación te pone en marcha; el hábito te mantiene. 🔁",
     "Come bien, muévete, descansa. Repite. 🔄",
     "Cada decisión de hoy suma. 🧮",
+    "Los 10 km se ganan los martes y los jueves, no el día de la carrera. 🏃",
+    "Un mal día de entreno vale más que un día sin entreno. 🔥",
+    "Nunca dos días seguidos sin moverte. 🔗",
+    "Lento también es correr. 🐢",
+    "Hoy toca sudar. Mañana, presumir. 💪",
 ]
 
 PICOTEO_OK = ["Fruta (1 pieza)", "Yogur natural o skyr", "Bastones de zanahoria o pepino",
               "Encurtidos (pepinillos, cebolletas)", "Huevo cocido", "20 g de frutos secos", "Infusión o café solo"]
 
+import sys
+sys.path.insert(0, os.path.dirname(__file__))
+import plan_data, diario_data
+
 data = dict(
     foods={k: dict(n=v[0], kcal=v[1], p=v[2], g=v[3], hc=v[4], fib=v[5], sec=v[6], u=v[7], gpu=v[8]) for k, v in FOODS.items()},
     pantry=PANTRY, recipes=RECIPES, exercises=EXERCISES, routines=ROUTINES, mobility=MOBILITY,
     blocks=BLOCKS, tests=TESTS, habits=HABITS, quotes=QUOTES, picoteoOk=PICOTEO_OK,
+    plan=plan_data.data(), diario=diario_data.data(),
 )
 
 def write():

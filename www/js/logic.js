@@ -1,6 +1,8 @@
 // Cálculos de la app: peso, hitos, menú, compra, ejercicio, hábitos, logros e informe.
 import { state, peekDay } from './store.js';
 import { addDays, diffDays, dow, iso, mondayOf, saturdayOf, range, today, shuffle, sum, avg, linreg, fNum, fSigned, parseISO } from './util.js';
+import * as PL from './plan.js';
+import * as DI from './diario.js';
 
 export const D = window.HS_DATA;
 export const BASE_KCAL = 1830;           // media diaria de los menús base
@@ -17,12 +19,24 @@ export const SLOTS = [
 export function heightM() { return (state.profile.altura || 175) / 100; }
 export function bmi(w) { return w ? w / heightM() ** 2 : null; }
 export function kgForBmi(b) { return Math.round(b * heightM() ** 2 * 10) / 10; }
+// v2: con 5 sesiones a la semana el gasto es mayor. Metabolismo basal de la báscula si lo hay
+// (si no, Mifflin-St Jeor) × 1,4 − 750 kcal. Los días de entreno suman un poco más (dayTarget).
 export function suggestKcal(p) {
-  if (!p.pesoInicial || !p.altura || !p.edad) return 1900;
-  const bmr = 10 * p.pesoInicial + 6.25 * p.altura - 5 * p.edad + (p.sexo === 'm' ? -161 : 5);
-  const floor = p.sexo === 'm' ? 1400 : 1700;
-  return Math.max(floor, Math.round((bmr * 1.2 - 450) / 50) * 50);
+  const w = lastMetric('peso')?.v || p.pesoInicial;
+  const zepp = lastMetric('bmr')?.v;
+  if (!zepp && (!w || !p.altura || !p.edad)) return 2000;
+  const bmr = zepp || (10 * w + 6.25 * p.altura - 5 * p.edad + (p.sexo === 'm' ? -161 : 5));
+  const floor = p.sexo === 'm' ? 1500 : 1800;
+  return Math.max(floor, Math.round((bmr * 1.4 - 750) / 50) * 50);
 }
+// Objetivo de calorías de un día concreto: más en los días de carrera larga y de entreno
+export function dayBonus(date) {
+  const ses = PL.plannedFor(date);
+  if (ses.some(s => s.slot === 'larga')) return { kcal: 250, why: 'día de tirada larga' };
+  if (ses.some(s => s.tipo === 'carrera' || s.tipo === 'wod')) return { kcal: 100, why: 'día de entreno' };
+  return { kcal: 0, why: '' };
+}
+export function dayTarget(date) { return (state.profile.kcal || 2000) + dayBonus(date).kcal; }
 export function suggestProtein(p) { return Math.round((p.objetivo || 75) * 2 / 5) * 5; }
 
 // ───────── Peso y composición ─────────
@@ -248,6 +262,11 @@ export function sessionInfo(tipo) {
   if (tipo.startsWith('fuerza:')) { const r = D.routines[tipo.split(':')[1]]; return { emoji: '🏋️', nombre: r.nombre }; }
   return ({
     caminar: { emoji: '🚶', nombre: 'Caminar' },
+    carrera: { emoji: '🏃', nombre: 'Carrera libre' },
+    wod: { emoji: '🏋️', nombre: 'WOD o fuerza' },
+    core: { emoji: '🧱', nombre: 'Core' },
+    bici: { emoji: '🚴', nombre: 'Bici' },
+    nadar: { emoji: '🏊', nombre: 'Nadar' },
     movilidad: { emoji: '🧘', nombre: 'Movilidad y estiramientos' },
     libre: { emoji: '⚡', nombre: 'Actividad libre' },
     skate: { emoji: '🛹', nombre: 'Skate' },
@@ -263,14 +282,7 @@ export function prescription(exId, date) {
   const reps = { puente: '15', facepull: '15', abduccion: '15 por lado', deadbug: '8 por lado', zancada: '8 por pierna', remo1: '10 por lado', popup: '6–8', pallof: '10 por lado' };
   return `${b.series} × ${reps[exId] || b.reps}`;
 }
-export function exerciseMinutes(date) {
-  const d = peekDay(date);
-  const plan = sessionsFor(date);
-  let m = 0;
-  (d.sesiones || []).forEach((s, i) => { if (s?.hecho) m += s.min ?? plan[i]?.min ?? 0; });
-  (d.extra || []).forEach(x => { m += x.min || 0; });
-  return m;
-}
+export function exerciseMinutes(date) { return PL.trainingMinutes(date); }
 export function weekExerciseMinutes(date) { const mon = mondayOf(date); return sum(range(mon, addDays(mon, 6)).map(exerciseMinutes)); }
 export function plannedWeekMinutes(date) { const mon = mondayOf(date); return sum(range(mon, addDays(mon, 6)).map(d => sum(sessionsFor(d).map(s => s.min)))); }
 export function nextTestDue() {
@@ -339,7 +351,13 @@ export const BADGES = [
   { id: 'racha7', e: '📅', n: '7 días registrando' },
   { id: 'racha30', e: '🗓️', n: '30 días registrando' },
   { id: 'menu-completo', e: '🥗', n: 'Un día de menú completo' },
-  { id: 'semana-10h', e: '⏱️', n: 'Semana de 10 h de ejercicio' },
+  { id: 'primera-carrera', e: '👟', n: 'Primera carrera' },
+  { id: 'semana-completa', e: '📆', n: 'Semana de entreno completa' },
+  { id: 'racha3', e: '🔗', n: '3 semanas seguidas cumplidas' },
+  { id: 'larga60', e: '🛣️', n: 'Una hora corriendo y andando' },
+  { id: 'wods10', e: '🔥', n: '10 WODs hechos' },
+  { id: 'diez-km', e: '🏅', n: '10 km completados' },
+  { id: 'diario7', e: '📝', n: '7 días anotando comidas' },
   { id: 'estudio-10h', e: '📚', n: 'Semana de 10 h de estudio' },
   { id: 'ejercicio100', e: '🏅', n: '100 h de ejercicio' },
   { id: 'paginas1000', e: '📖', n: '1.000 páginas leídas' },
@@ -363,7 +381,14 @@ export function checkBadges(date = today()) {
   let n = 0, d = date; while (state.days[d] && Object.keys(state.days[d]).length) { n++; d = addDays(d, -1); }
   if (n >= 7) give('racha7'); if (n >= 30) give('racha30');
   if (mealsDone(date) === 5) give('menu-completo');
-  if (weekExerciseMinutes(date) >= 600) give('semana-10h');
+  const hist = PL.history();
+  if (hist.some(h => h.tipo === 'carrera')) give('primera-carrera');
+  const ws = PL.weekStats(date); if (ws.total && ws.done >= ws.total) give('semana-completa');
+  if (PL.weekStreak(date) >= 3) give('racha3');
+  if (hist.some(h => h.tipo === 'carrera' && (h.min || 0) >= 60)) give('larga60');
+  if (hist.filter(h => h.tipo === 'wod').length >= 10) give('wods10');
+  if (hist.some(h => h.tipo === 'carrera' && ((h.km || 0) >= 10 || h.slot === 'larga' && PL.weekData(h.fecha).n === 9 && !h.minima))) give('diez-km');
+  let dn = 0, dd = date; if (!DI.entries(dd).length) dd = addDays(dd, -1); while (DI.entries(dd).length) { dn++; dd = addDays(dd, -1); } if (dn >= 7) give('diario7');
   if (weekStudyMinutes(date) >= 600) give('estudio-10h');
   if (sum(days.map(exerciseMinutes)) >= 6000) give('ejercicio100');
   if (sum(days.map(x => (state.days[x].habitos || {}).lectura || 0)) >= 1000) give('paginas1000');
@@ -393,6 +418,12 @@ export function weeklyReport(end = today()) {
   const meals = sum(ds.map(mealsDone)), mealsMax = ds.length * 5;
   const sueno = avg(ds.map(d => peekDay(d).sueno?.horas));
   const ex = sum(ds.map(exerciseMinutes));
+  const ent = PL.history().filter(h => h.fecha >= start && h.fecha <= end && !h.extra);
+  const km = sum(ent.map(h => h.km || 0));
+  const diarioDias = ds.filter(d => DI.entries(d).length);
+  const kcalMedia = avg(diarioDias.map(d => DI.dayTotals(d).kcal));
+  const protMedia = avg(diarioDias.map(d => DI.dayTotals(d).p));
+  const wsEnd = PL.weekStats(end);
   const est = sum(ds.map(d => sum((peekDay(d).estudio || []).map(x => x.min))));
   const pag = sum(ds.map(d => (peekDay(d).habitos || {}).lectura || 0));
   const hab = ds.length ? Math.round(avg(ds.map(dayHabitPct))) : 0;
@@ -413,6 +444,8 @@ export function weeklyReport(end = today()) {
     trend, meals, mealsMax, picoteos: pic.length, picoteosComidos: picCom.length,
     topMotivo: topMotivo?.[0], topHora: topHora ? `${topHora[0]}:00` : null,
     sueno, ex, est, pag, hab, consejo,
+    sesiones: ent.length, km, clave: wsEnd, diarioDias: diarioDias.length, kcalMedia, protMedia,
+    dolor: ent.filter(h => (h.dolor || 0) >= 4).map(h => `${h.fecha} ${h.titulo || ''}`),
     foco: weak ? `${weak.h.emoji} ${weak.h.nombre}: cumplido ${weak.n} de ${ds.length} días` : null,
   };
 }
@@ -424,8 +457,16 @@ export function summaryForClaude(end = today()) {
   return {
     app: 'habitos-saludables', tipo: 'resumen-semanal', hasta: end,
     perfil: { kcal: state.profile.kcal, proteina: state.profile.proteina, objetivo: state.profile.objetivo, inicio: state.profile.inicio },
-    dias: ds.map(d => { const x = peekDay(d); return { fecha: d, peso: x.peso ?? null, grasa: x.grasa ?? null, musculo: x.musculo ?? null, visceral: x.visceral ?? null, comidas: x.comidas || {}, eleccion: x.eleccion || {}, picoteos: (x.picoteos || []).length, ejercicioMin: exerciseMinutes(d), estudioMin: sum((x.estudio || []).map(e => e.min)), sueno: x.sueno?.horas ?? null }; }),
-    resumen: { trendKgSemana: r.trend, comidasCumplidas: `${r.meals}/${r.mealsMax}`, ejercicioMin: r.ex, estudioMin: r.est, paginas: r.pag, habitosPct: r.hab, consejo: r.consejo.texto },
+    version: 2,
+    plan10k: { carrera: PL.raceDate(), diasParaCarrera: PL.daysToRace(end), semana: PL.weekLabel(end), sesionesClave: `${r.clave.done}/${r.clave.total}`, rachaSemanas: PL.weekStreak(end), diasSinEntrenar: PL.daysWithoutTraining(end), kmSemana: r.km },
+    dias: ds.map(d => { const x = peekDay(d); const t = DI.dayTotals(d); return {
+      fecha: d, peso: x.peso ?? null, grasa: x.grasa ?? null, musculo: x.musculo ?? null, visceral: x.visceral ?? null,
+      objetivoKcal: dayTarget(d), comidoKcal: t.n ? t.kcal : null, comidoProt: t.n ? t.p : null,
+      diario: (x.diario || []).map(e => ({ momento: e.momento, hora: e.t, texto: e.texto, kcal: e.kcal, p: e.p, noEntendido: e.desconocido || [] })),
+      entrenos: Object.values(x.ses || {}).filter(r => r?.hecho).map(r => ({ sesion: r.titulo, tipo: r.tipo, min: r.min, esfuerzo: r.rpe ?? null, dolor: r.dolor ?? null, km: r.km ?? null, resultado: r.res || '', minima: !!r.minima, nota: r.nota || '' })).concat((x.extra || []).map(e => ({ sesion: e.tipo, min: e.min, nota: e.nota || '' }))),
+      plan: PL.plannedFor(d).map(s => `${s.nombre} (${s.min}′)`),
+      comidas: x.comidas || {}, picoteos: (x.picoteos || []).length, ejercicioMin: exerciseMinutes(d), estudioMin: sum((x.estudio || []).map(e => e.min)), sueno: x.sueno?.horas ?? null }; }),
+    resumen: { trendKgSemana: r.trend, kcalMediaAnotada: r.kcalMedia, protMediaAnotada: r.protMedia, diasConDiario: r.diarioDias, sesiones: r.sesiones, km: r.km, ejercicioMin: r.ex, dolorAvisos: r.dolor, comidasCumplidas: `${r.meals}/${r.mealsMax}`, estudioMin: r.est, paginas: r.pag, habitosPct: r.hab, consejo: r.consejo.texto },
     favoritas: Object.keys(state.favoritas), descartadas: Object.keys(state.descartadas),
     proximaSemana: saturdayOf(addDays(end, 1)) === saturdayOf(end) ? addDays(saturdayOf(end), 7) : saturdayOf(addDays(end, 1)),
     recetas: [...D.recipes, ...Object.values(state.recetasExtra)].map(r => ({ id: r.id, nombre: r.nombre, slot: r.slot, kcal: r.kcal, p: r.p })),
@@ -455,7 +496,7 @@ export function validateClaudeMenu(obj) {
     }
   }
   if (!Object.keys(dias).length) throw new Error('El menú no trae días.');
-  return { semana, dias, recetas, nota: obj.nota || '', recibido: new Date().toISOString() };
+  return { semana, dias, recetas, nota: obj.nota || '', mensaje: typeof obj.mensaje === 'string' ? obj.mensaje : obj.mensaje?.texto || '', objetivo: obj.objetivo || obj.mensaje?.objetivo || '', recibido: new Date().toISOString() };
 }
 
 export function daysSinceStart() { return Math.max(0, diffDays(state.profile.inicio, today())) + 1; }
