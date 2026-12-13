@@ -2,6 +2,12 @@
 
 App personal para Android (Samsung) con alimentación, ejercicio por fases, hábitos y seguimiento de la báscula Xiaomi.
 
+## Versión 3 (diciembre de 2026): a por la media maratón
+
+- Plan de 18 semanas: 9 hasta los 10 km (prueba intermedia) y 9 hasta la media (por defecto, Media Maratón Ciudad de Chiclana, 11/4/2027), con tiradas de hasta 2 h 30′ y fuerza del corredor los viernes de la fase 2. Fechas en Ajustes; si no encajan, hay semanas puente.
+- Camino a la media: hitos de 5, 10, 15, 18 y 21 km, km de la semana, el mes y el año (estimados por tiempo si no se anotan), logros nuevos y aviso de beber cada ~40′ en las tiradas largas.
+- Aviso dentro de la app cuando hay un APK nuevo en Releases.
+
 ## Versión 2 (diciembre de 2026): prioridad, el deporte
 
 - **Plan de 10 km en 9 semanas** contado hacia atrás desde la fecha de la carrera (Ajustes): 3 salidas de carrera y caminata (series, rodaje y tirada larga), 2 WODs de CrossFit adaptados al material de casa y 20′ de core y movilidad. Cada sesión tiene un día sugerido y queda pendiente si no se hace; existe una versión de 15′ de cada una.

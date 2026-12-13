@@ -164,11 +164,15 @@ def rw(n, run, walk, fase="trote"):
         out += [[fase, run], ["caminar", walk]]
     return out
 
+# Ritmos aproximados (min/km) para estimar la distancia de cada sesión con 100–105 kg
+RITMO = {"calentar": 10.5, "enfriar": 11.5, "caminar": 11.0, "trote": 7.75, "vivo": 6.75}
+
 def S(nombre, desc, main, warm=300, cool=300, tipo="rodaje"):
     pasos = ([["calentar", warm]] if warm else []) + main + ([["enfriar", cool]] if cool else [])
     total = sum(p[1] for p in pasos)
     trote = sum(p[1] for p in pasos if p[0] in ("trote", "vivo"))
-    return dict(nombre=nombre, desc=desc, pasos=pasos, min=round(total / 60), troteMin=round(trote / 60), tipo=tipo)
+    km = sum(p[1] / 60 / RITMO[p[0]] for p in pasos)
+    return dict(nombre=nombre, desc=desc, pasos=pasos, min=round(total / 60), troteMin=round(trote / 60), tipo=tipo, kmEst=round(km, 1))
 
 M = 60
 WEEKS = [
@@ -209,8 +213,76 @@ WEEKS = [
          r2=S("Rodaje corto", "2 × (7′ trote suave + 1′ andando)", rw(2, 7 * M, M)),
          larga=S("Carrera de 10 km 🏅", "Estrategia: 8′ trotando + 1′ andando hasta la meta. Sal más lento de lo que te pida el cuerpo.", rw(12, 8 * M, M), cool=0, tipo="carrera")),
 ]
+for w in WEEKS:
+    w["fase"] = 1
+
+# ───────── Fase 2: de los 10 km a la media maratón (semanas 10–18) ─────────
+# Tiradas largas por tiempo, con 10′ trotando + 1′ andando (la estrategia de carrera).
+WEEKS_MEDIA = [
+    dict(n=10, nombre="Recuperar", foco="Después de los 10 km: semana suave. Si algo molesta, camina más.", vol=0.8,
+         r1=S("Rodaje suave", "4 × (8′ trotando + 1′ andando)", rw(4, 8 * M, M)),
+         r2=S("Rodaje", "3 × (10′ trotando + 1′ andando)", rw(3, 10 * M, M)),
+         larga=S("Tirada larga", "7 × (8′ trotando + 1′ andando)", rw(7, 8 * M, M), tipo="larga")),
+    dict(n=11, nombre="Base de media", foco="Empieza la fase de media: la tirada del domingo crece 10 minutos por semana.", vol=0.9,
+         r1=S("Cambios de ritmo", "2 × (8′ trote + 1′ andando) + 6 × (2′ vivo + 1′ andando)", rw(2, 8 * M, M) + rw(6, 2 * M, M, "vivo"), tipo="series"),
+         r2=S("Rodaje", "4 × (10′ trotando + 1′ andando)", rw(4, 10 * M, M)),
+         larga=S("Tirada larga", "8 × (10′ trotando + 1′ andando)", rw(8, 10 * M, M), tipo="larga")),
+    dict(n=12, nombre="Más tiempo en pie", foco="La tirada pasa de hora y media. Lleva agua desde hoy.", vol=1.0,
+         r1=S("Cambios de ritmo", "3 × (10′ trote + 1′ andando) + 4 × (2′ vivo + 1′ andando)", rw(3, 10 * M, M) + rw(4, 2 * M, M, "vivo"), tipo="series"),
+         r2=S("Rodaje", "4 × (10′ trotando + 1′ andando)", rw(4, 10 * M, M)),
+         larga=S("Tirada larga", "9 × (10′ trotando + 1′ andando)", rw(9, 10 * M, M), tipo="larga")),
+    dict(n=13, nombre="Ritmo de media", foco="Bloques de 3′ algo más vivos: es el ritmo que querrás el día de la carrera.", vol=1.0,
+         r1=S("Ritmo de carrera", "3 × (10′ trote + 1′ andando) + 3 × (3′ vivo + 1′ andando)", rw(3, 10 * M, M) + rw(3, 3 * M, M, "vivo"), tipo="series"),
+         r2=S("Rodaje largo", "4 × (12′ trotando + 1′ andando)", rw(4, 12 * M, M)),
+         larga=S("Tirada larga", "10 × (10′ trotando + 1′ andando)", rw(10, 10 * M, M), tipo="larga")),
+    dict(n=14, nombre="Descarga", foco="Semana más suave para asimilar antes de las tiradas grandes.", vol=0.75,
+         r1=S("Rodaje", "3 × (10′ trotando + 1′ andando)", rw(3, 10 * M, M)),
+         r2=S("Rodaje", "3 × (12′ trotando + 1′ andando)", rw(3, 12 * M, M)),
+         larga=S("Tirada media", "7 × (10′ trotando + 1′ andando)", rw(7, 10 * M, M), tipo="larga")),
+    dict(n=15, nombre="Dos horas en pie", foco="Más de dos horas en pie. Practica lo que comerás y beberás el día de la carrera.", vol=1.0,
+         r1=S("Ritmo de carrera", "3 × (10′ trote + 1′ andando) + 4 × (3′ vivo + 1′ andando)", rw(3, 10 * M, M) + rw(4, 3 * M, M, "vivo"), tipo="series"),
+         r2=S("Rodaje largo", "4 × (12′ trotando + 1′ andando)", rw(4, 12 * M, M)),
+         larga=S("Tirada larga", "12 × (10′ trotando + 1′ andando) · unos 17 km", rw(12, 10 * M, M), tipo="larga")),
+    dict(n=16, nombre="La gran tirada", foco="La más larga del plan. Si la terminas, la media está hecha.", vol=1.0,
+         r1=S("Ritmo de carrera", "3 × (12′ trote + 1′ andando) + 3 × (3′ vivo + 1′ andando)", rw(3, 12 * M, M) + rw(3, 3 * M, M, "vivo"), tipo="series"),
+         r2=S("Rodaje largo", "4 × (12′ trotando + 1′ andando)", rw(4, 12 * M, M)),
+         larga=S("Tirada de 18 km", "13 × (10′ trotando + 1′ andando) · unos 18 km", rw(13, 10 * M, M), tipo="larga")),
+    dict(n=17, nombre="Afinar", foco="Bajamos volumen para llegar fresco. No recuperes sesiones perdidas.", vol=0.75,
+         r1=S("Rodaje", "3 × (10′ trotando + 1′ andando)", rw(3, 10 * M, M)),
+         r2=S("Rodaje corto", "3 × (8′ trotando + 1′ andando)", rw(3, 8 * M, M)),
+         larga=S("Tirada media", "6 × (10′ trotando + 1′ andando)", rw(6, 10 * M, M), tipo="larga")),
+    dict(n=18, nombre="Semana de la media", foco="Poco y suave. Duerme, come hidratos los dos días antes y prepara la ropa la víspera.", vol=0.6,
+         r1=S("Activación", "2 × (8′ trote + 1′ andando) + 3 × (30″ vivo + 1′ andando)", rw(2, 8 * M, M) + rw(3, 30, M, "vivo"), tipo="series"),
+         r2=S("Rodaje corto", "2 × (7′ trote suave + 1′ andando)", rw(2, 7 * M, M)),
+         larga=S("Media maratón 🏅", "Estrategia: 8′ trotando + 1′ andando hasta la meta, bebiendo en cada avituallamiento. Los primeros 5 km, más lento de lo que te pida el cuerpo.", rw(20, 8 * M, M), cool=0, tipo="carrera")),
+]
+for w in WEEKS_MEDIA:
+    w["fase"] = 2
+# En las carreras, los pasos siguen hasta que pulses Terminar; la distancia y el tiempo son los de la carrera
+for w, km in ((WEEKS[8], 10), (WEEKS_MEDIA[8], 21.1)):
+    w["larga"].update(kmEst=km, min=round(km * 8 + 5), troteMin=round(km * 8 * 8 / 9), distancia=km)
+
+# Viernes de la fase 2: fuerza del corredor (piernas y core, sin agotar antes de la tirada)
+B2 = lambda tipo, **kw: dict(tipo=tipo, **kw)
+CORREDOR = {
+    "corredor_a": dict(nombre="Fuerza del corredor A", emoji="🦵", formato="Circuito de fuerza", foco="Una pierna, glúteo y gemelo: menos lesiones y mejor zancada", bloques=[
+        B2("calentamiento"),
+        B2("superserie", items=[["zancadadb", "8 por pierna"], ["gemelos", "15"]], series=3, descanso=60),
+        B2("superserie", items=[["rdl", "10"], ["remotrx", "10"]], series=3, descanso=60),
+        B2("core", items=[["monster", 40], ["descanso", 15], ["plancha", 40], ["descanso", 15], ["lateral", 30], ["descanso", 10], ["lateral", 30]]),
+        B2("estiramientos")]),
+    "corredor_b": dict(nombre="Fuerza del corredor B", emoji="🦿", formato="Circuito de fuerza", foco="Estabilidad de cadera y tobillo, y core para aguantar la postura", bloques=[
+        B2("calentamiento"),
+        B2("superserie", items=[["stepup", "10 por pierna"], ["puente", "15"]], series=3, descanso=60),
+        B2("superserie", items=[["goblet", "10"], ["pullapart", "15"]], series=3, descanso=60),
+        B2("core", items=[["deadbug", 40], ["descanso", 15], ["gemelos", 45], ["descanso", 15], ["hollow", 25], ["descanso", 15], ["wallsit", 40]]),
+        B2("estiramientos")]),
+}
+
+# Hitos del camino a la media (km de una sola sesión)
+HITOS = [[5, "5 km", "🥉"], [10, "10 km", "🏃"], [15, "15 km", "🛣️"], [18, "18 km", "⛰️"], [21.1, "Media", "🏅"]]
 # Después de la carrera: mantenimiento
-MANTENIMIENTO = dict(n=10, nombre="Mantenimiento", foco="Consolida lo ganado y elige el próximo reto.", vol=1.0,
+MANTENIMIENTO = dict(n=19, fase=3, nombre="Mantenimiento", foco="Consolida lo ganado y elige el próximo reto.", vol=1.0,
                      r1=WEEKS[5]["r1"], r2=S("Rodaje", "3 × (10′ trotando + 1′ andando)", rw(3, 10 * M, M)),
                      larga=S("Tirada larga", "6 × (10′ trotando + 1′ andando)", rw(6, 10 * M, M), tipo="larga"))
 
@@ -219,6 +291,7 @@ CONSEJOS_CARRERA = [
     "Mejor tierra o carril bici de albero que asfalto. Zapatillas con buena amortiguación.",
     "Regla del dolor: hasta 3 sobre 10 que se va al calentar, sigue. Más de 3, o que empeora, para y camina. Si al día siguiente sigue, cambia la carrera por bici o caminar.",
     "No recuperes sesiones perdidas acumulándolas: haz la siguiente y sigue el plan.",
+    "En tiradas de más de hora y media: agua y algo de azúcar (dátiles, gominolas o un gel) cada 40–45 minutos.",
     "Antes de correr: algo ligero 60–90 min antes (plátano, tostada). Después: proteína e hidratos en la hora siguiente.",
 ]
 
@@ -226,8 +299,9 @@ def data():
     return dict(moves={k: dict(n=v[0], como=v[1], facil=v[2]) for k, v in MOVES.items()},
                 calentamiento=CALENTAMIENTO, estiramientos=ESTIRAMIENTOS,
                 wods=WODS, wodLunes=WOD_LUNES, wodViernes=WOD_VIERNES, core=CORE, minimas=MINIMAS,
-                semanas=WEEKS, mantenimiento=MANTENIMIENTO, consejosCarrera=CONSEJOS_CARRERA)
+                semanas=WEEKS, semanasMedia=WEEKS_MEDIA, corredor=CORREDOR, hitos=HITOS,
+                mantenimiento=MANTENIMIENTO, consejosCarrera=CONSEJOS_CARRERA)
 
 if __name__ == "__main__":
-    for w in WEEKS:
-        print(w["n"], w["nombre"], [(k, w[k]["min"], w[k]["troteMin"]) for k in ("r1", "r2", "larga")])
+    for w in WEEKS + WEEKS_MEDIA:
+        print(w["n"], w["nombre"], [(k, w[k]["min"], w[k]["troteMin"], w[k]["kmEst"]) for k in ("r1", "r2", "larga")])

@@ -38,7 +38,8 @@ export function defaultState() {
     hc: { conectado: false, ultima: null },
     buzon: { ultima: null },
     informes: {},    // sábado → informe ya visto
-    plan: { carrera: '2027-02-07', inicio: today(), hora: '19:00', nombreCarrera: '' }, // plan de 10 km
+    plan: { carrera: '2027-02-07', inicio: today(), hora: '19:00', nombreCarrera: '', media: '2027-04-11', nombreMedia: 'Media Maratón Ciudad de Chiclana' }, // 10 km + media
+    update: null,    // última versión publicada { version, url, nueva, comprobado }
     entreno: { activo: null, voz: true }, // sesión en marcha en el modo entreno
     mensajes: {},    // sábado → mensaje semanal de Claude { texto, recibido, visto }
     vistos: {},      // avisos de novedades ya vistos

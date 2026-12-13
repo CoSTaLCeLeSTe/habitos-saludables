@@ -9,17 +9,31 @@ export const KEY_SLOTS = ['wodA', 'r1', 'r2', 'wodB', 'larga'];
 const DAYSLOT = { 1: 'wodA', 2: 'r1', 3: 'core', 4: 'r2', 5: 'wodB', 6: 'libre', 0: 'larga' };
 const SLOTDAY = { wodA: 0, r1: 1, core: 2, r2: 3, wodB: 4, libre: 5, larga: 6 }; // desplazamiento desde el lunes
 
-export function raceDate() { return state.plan?.carrera || '2027-02-07'; }
+export function raceDate() { return state.plan?.carrera || '2027-02-07'; }   // 10 km (paso intermedio)
+export function halfDate() { return state.plan?.media || '2027-04-11'; }     // media maratón
+export function halfName() { return state.plan?.nombreMedia || 'Media maratón'; }
 export function planStart() { return state.plan?.inicio || today(); }
 export function daysToRace(d = today()) { return diffDays(d, raceDate()); }
+export function daysToHalf(d = today()) { return diffDays(d, halfDate()); }
+const hasPhase2 = () => mondayOf(halfDate()) > mondayOf(raceDate());
 export function move(id) { return P().moves[id] || { n: id, como: '', facil: '' }; }
 export const moveName = (id) => move(id).n;
 
-// Semana del plan: 9 = la de la carrera. Antes de la 1, se repite la 1; después de la 9, mantenimiento.
-export function weekNum(date) { return 9 - Math.round(diffDays(mondayOf(date), mondayOf(raceDate())) / 7); }
+// Semanas 1–9: hasta los 10 km (cuenta atrás desde esa fecha). Semanas 10–18: hasta la media
+// (cuenta atrás desde la media). Antes de la 1 se repite la 1; si entre las dos carreras sobran
+// semanas, son semanas puente; después de la media, mantenimiento.
+export function weekNum(date) {
+  const mon = mondayOf(date), m10 = mondayOf(raceDate());
+  if (mon <= m10 || !hasPhase2()) return 9 - Math.round(diffDays(mon, m10) / 7);
+  return 18 - Math.round(diffDays(mon, mondayOf(halfDate())) / 7);
+}
 export function weekData(date) {
-  const n = weekNum(date);
-  if (n > 9) return { ...P().mantenimiento, n, post: true };
+  const n = weekNum(date), mon = mondayOf(date), m10 = mondayOf(raceDate());
+  if (mon > m10) {
+    if (!hasPhase2() || n > 18) return { ...P().mantenimiento, n, post: true };
+    if (n < 10) { const first = diffDays(m10, mon) === 7; return { ...P().semanasMedia[first ? 0 : 1], n, puente: true }; }
+    return { ...P().semanasMedia[n - 10], n };
+  }
   const w = P().semanas[Math.max(1, n) - 1];
   return { ...w, n, base: n < 1 };
 }
@@ -27,7 +41,13 @@ export function weekLabel(date) {
   const w = weekData(date);
   if (w.post) return 'Mantenimiento';
   if (w.base) return 'Semana previa';
-  return `Semana ${w.n} de 9`;
+  if (w.puente) return 'Semana puente';
+  return `Semana ${w.n} de 18`;
+}
+// Próxima carrera (10 km o media)
+export function nextRace(d = today()) {
+  if (d <= raceDate()) return { tipo: '10k', fecha: raceDate(), nombre: state.plan?.nombreCarrera || 'Carrera de 10 km', dias: daysToRace(d), km: 10 };
+  return { tipo: 'media', fecha: halfDate(), nombre: halfName(), dias: daysToHalf(d), km: 21.1 };
 }
 
 function wodIdFor(slot, n) {
@@ -45,12 +65,13 @@ export function session(monday, slot) {
   if (slot === 'r1' || slot === 'r2' || slot === 'larga') {
     const r = w[slot];
     const emoji = r.tipo === 'carrera' ? '🏅' : slot === 'larga' ? '🛣️' : r.tipo === 'series' ? '⚡' : '🏃';
-    return { ...base, tipo: 'carrera', sub: r.tipo, id: `${w.n}-${slot}`, nombre: r.nombre, emoji, desc: r.desc, min: r.min, troteMin: r.troteMin, pasos: r.pasos };
+    return { ...base, tipo: 'carrera', sub: r.tipo, id: `${w.n}-${slot}`, nombre: r.nombre, emoji, desc: r.desc, min: r.min, troteMin: r.troteMin, kmEst: r.kmEst, distancia: r.distancia || null, pasos: r.pasos };
   }
   if (slot === 'wodA' || slot === 'wodB') {
-    if (slot === 'wodB' && w.n === 9) return null; // viernes antes de la carrera: descanso
-    const id = wodIdFor(slot, w.n);
-    const W = P().wods[id];
+    if (slot === 'wodB' && (w.n === 9 || w.n === 18)) return null; // viernes antes de una carrera: descanso
+    // Fase 2: el viernes es fuerza del corredor, para llegar fresco a la tirada larga
+    const id = slot === 'wodB' && (w.fase === 2 || w.post) ? (w.n % 2 ? 'corredor_a' : 'corredor_b') : wodIdFor(slot, w.n);
+    const W = P().wods[id] || P().corredor[id];
     return { ...base, tipo: 'wod', id, nombre: W.nombre, emoji: W.emoji, desc: `${W.formato} · ${W.foco}`, bloques: W.bloques, min: estimateMin({ tipo: 'wod', bloques: W.bloques, vol: w.vol }) };
   }
   if (slot === 'core') {
@@ -139,7 +160,7 @@ export function history() {
 
 // Sesiones sueltas (WOD elegido de la biblioteca o versión mínima)
 export function looseSession(kind, id, date = today()) {
-  if (kind === 'wod') { const W = P().wods[id] || P().core[id]; return { key: `${date}:x-${id}`, slot: 'extra', fecha: date, tipo: P().wods[id] ? 'wod' : 'core', id, nombre: W.nombre, emoji: W.emoji, desc: `${W.formato} · ${W.foco}`, bloques: W.bloques, vol: 1, clave: false, min: estimateMin({ tipo: 'wod', bloques: W.bloques, vol: 1 }) }; }
+  if (kind === 'wod') { const W = P().wods[id] || P().core[id] || P().corredor[id]; return { key: `${date}:x-${id}`, slot: 'extra', fecha: date, tipo: P().wods[id] ? 'wod' : 'core', id, nombre: W.nombre, emoji: W.emoji, desc: `${W.formato} · ${W.foco}`, bloques: W.bloques, vol: 1, clave: false, min: estimateMin({ tipo: 'wod', bloques: W.bloques, vol: 1 }) }; }
   const M = P().minimas[id];
   return { tipo: id === 'carrera' ? 'carrera' : id, id: `min-${id}`, nombre: M.nombre, emoji: M.emoji, desc: `${M.formato} · ${M.foco}`, pasos: M.pasos, bloques: M.bloques, vol: 1, minima: true, min: id === 'core' ? 8 : 15 };
 }
@@ -172,12 +193,17 @@ const itemText = ([id, reps]) => !reps ? moveName(id) : /^\d+$/.test(String(reps
 export function buildSteps(s) {
   if (s.pasos) {
     const reps = s.pasos.filter(p => p[0] === 'trote' || p[0] === 'vivo').length;
-    let k = 0;
+    const total = sum(s.pasos.map(p => p[1]));
+    let k = 0, t = 0, lastDrink = 0;
     return s.pasos.map(([fase, seg]) => {
       if (fase === 'trote' || fase === 'vivo') k++;
+      // En sesiones largas, recordar beber en las pausas andando cada ~40 minutos
+      const drink = total >= 80 * 60 && fase === 'caminar' && t - lastDrink >= 40 * 60;
+      if (drink) lastDrink = t;
+      t += seg;
       const sub = fase === 'trote' || fase === 'vivo' ? `Intervalo ${k} de ${reps}` : fase === 'caminar' ? `Recuperas · llevas ${k} de ${reps}` : fase === 'calentar' ? 'Paso alegre, brazos sueltos' : 'Paso tranquilo y respira';
-      const voz = fase === 'calentar' ? `Empezamos. Calienta caminando ${durText(seg)}.` : fase === 'enfriar' ? `Último bloque. Camina tranquilo ${durText(seg)}.` : `${FASE[fase]} ${durText(seg)}.${fase !== 'caminar' && k === reps ? ' Último intervalo.' : ''}`;
-      return { fase, seg, titulo: FASE[fase], sub, voz };
+      const voz = fase === 'calentar' ? `Empezamos. Calienta caminando ${durText(seg)}.` : fase === 'enfriar' ? `Último bloque. Camina tranquilo ${durText(seg)}.` : `${FASE[fase]} ${durText(seg)}.${fase !== 'caminar' && k === reps ? ' Último intervalo.' : ''}${drink ? ' Aprovecha para beber agua.' : ''}`;
+      return { fase, seg, titulo: FASE[fase], sub: drink ? `${sub} · 💧 bebe` : sub, voz };
     });
   }
   const vol = s.vol || 1;
@@ -251,7 +277,35 @@ export function estimateMin(s) {
 }
 
 // Texto corto de una sesión para listas
-export function sessionLine(s) { return s.tipo === 'carrera' ? `${s.desc} · ${s.min}′` : `${s.desc.split(' · ')[0]} · ${s.min}′`; }
+export function sessionLine(s) {
+  if (s.tipo !== 'carrera') return `${s.desc.split(' · ')[0]} · ${s.min}′`;
+  if (s.distancia) return `${s.distancia === 10 ? '10 km' : '21,1 km'} · unos ${s.min}′ con pausas andando`;
+  return `${s.desc.split(' · ')[0]} · ${s.min}′${s.kmEst ? ` · ≈ ${String(s.kmEst).replace('.', ',')} km` : ''}`;
+}
+
+// ───────── Kilómetros y camino a la media ─────────
+export function kmOf(r) {
+  if (!r || r.tipo !== 'carrera' && r.tipo !== 'carrera-libre') return 0;
+  if (r.km) return r.km;
+  if (r.kmEst) return r.kmEst;
+  return Math.round((r.min || 0) / 9 * 10) / 10;
+}
+export function runs() {
+  const out = [];
+  for (const [d, x] of Object.entries(state.days)) {
+    for (const r of Object.values(x.ses || {})) if (r?.hecho && r.tipo === 'carrera') out.push({ fecha: d, ...r, kmCalc: kmOf(r), estimado: !r.km });
+    (x.extra || []).forEach(e => { if (e.tipo === 'carrera') { const km = Number(String(e.nota || '').match(/(\d+(?:[.,]\d+)?)\s*km/i)?.[1]?.replace(',', '.')) || Math.round(e.min / 9 * 10) / 10; out.push({ fecha: d, min: e.min, kmCalc: km, estimado: true, titulo: 'Carrera libre' }); } });
+  }
+  return out.sort((a, b) => (a.fecha < b.fecha ? -1 : 1));
+}
+export function longestRun() { return Math.max(0, ...runs().map(r => r.kmCalc || 0)); }
+export function runStats(d = today()) {
+  const R = runs();
+  const pick = (f) => { const l = R.filter(f); return { km: Math.round(sum(l.map(r => r.kmCalc)) * 10) / 10, dias: new Set(l.map(r => r.fecha)).size, est: l.some(r => r.estimado), min: sum(l.map(r => r.min || 0)) }; };
+  const mon = mondayOf(d);
+  return { semana: pick(r => r.fecha >= mon && r.fecha <= addDays(mon, 6)), mes: pick(r => r.fecha.slice(0, 7) === d.slice(0, 7)), anio: pick(r => r.fecha.slice(0, 4) === d.slice(0, 4)), total: pick(() => true) };
+}
+export function hitos() { const L = longestRun(); return P().hitos.map(([km, n, e]) => ({ km, n, e, ok: L >= km - 0.05 })); }
 
 // Bloques legibles de un WOD (para la hoja de detalle)
 export function describeBlocks(s) {

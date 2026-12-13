@@ -114,6 +114,7 @@ const actions = {
   marcarSes(el) { const s = sesByKey(el.dataset.k); if (!s) return; openFin({ manual: true, key: s.key, ses: s, min: s.min, resultado: '' }); },
   deshacerSes(el) { const d = day(el.dataset.d); if (d.ses) delete d.ses[el.dataset.k]; commit('Sesión desmarcada'); },
   volverEntreno() { Player.reopen(); },
+  descargarVersion() { const u = state.update; if (!u?.url) return; toast('Descargando… al terminar, ábrelo y pulsa Actualizar'); window.open(u.url, '_blank'); },
   verEntreno() { closeSheet(); ui.tabs.ejercicio = 'hoy'; ui.date.ejercicio = null; if (route() === 'ejercicio') render(); else location.hash = 'ejercicio'; },
   mov(el) { openSheet(V.moveSheet(el.dataset.m)); },
   wodSheet(el) { openSheet(V.wodSheet(el.dataset.id)); },
@@ -362,10 +363,10 @@ document.addEventListener('submit', async (ev) => {
       const p = state.profile;
       Object.assign(p, { nombre: v.nombre.trim(), sexo: v.sexo, edad: toNum(v.edad), altura: toNum(v.altura), pesoInicial: toNum(v.pesoInicial), objetivo: toNum(v.objetivo), inicio: v.inicio || today(), dormir: v.dormir || p.dormir, despertar: v.despertar || p.despertar });
       p.kcal = L.suggestKcal(p); p.proteina = L.suggestProtein(p); p.onboarded = true;
-      state.vistos.v2 = true; state.plan.inicio = p.inicio;
+      state.vistos.v2 = true; state.vistos.v3 = true; state.plan.inicio = p.inicio;
       save(); render();
       openSheet(`<h2>Tu plan está listo 🚀</h2><p>Calorías: <b>${p.kcal} kcal</b> al día (algo más los días de entreno).<br>Proteína: <b>${p.proteina} g</b> al día para conservar el músculo.<br>Entreno: <b>plan de 10 km</b> con 2 WODs y core, unas 4 h a la semana.</p>
-        ${''}<p class="small muted">Elige la fecha de tu carrera y tu hora de entrenar:</p>${V.planSheet().replace(/^<h2>.*?<\/p>/s, '')}`);
+        ${''}<p class="small muted">Elige las fechas de tus carreras y tu hora de entrenar:</p>${V.planSheet().replace(/^<h2>.*?<\/p>/s, '')}`);
       return;
     }
     case 'formBascula': {
@@ -434,20 +435,25 @@ document.addEventListener('submit', async (ev) => {
       const date = r.manual && vd && vd < today() && diffDays(vd, today()) <= 7 ? vd : today();
       const d = day(date); d.ses = d.ses || {};
       const key = r.key || `${date}:x-${r.ses.id || 'libre'}-${Date.now() % 100000}`;
-      const rec = { hecho: true, t: hm(), min: toNum(v.min) || r.min || 0, rpe: toNum(v.rpe), dolor: toNum(v.dolor) || 0, km: toNum(v.km), res: v.res || r.resultado || '', nota: v.nota || '', tipo: r.ses.tipo, titulo: r.ses.nombre, emoji: r.ses.emoji, id: r.ses.id, slot: r.ses.slot || (r.key ? r.key.split(':')[1] : 'extra'), minima: !!r.ses.minima, parcial: !!r.parcial };
+      const minutos = toNum(v.min) || r.min || 0;
+      const full = !r.parcial && !r.ses.minima && r.ses.kmEst && Math.abs(minutos - (r.ses.min || minutos)) <= Math.max(5, (r.ses.min || 0) * 0.15);
+      const kmEst = r.ses.tipo === 'carrera' ? (full ? r.ses.kmEst : Math.round(minutos / 9 * 10) / 10) : null;
+      const rec = { hecho: true, t: hm(), min: minutos, rpe: toNum(v.rpe), dolor: toNum(v.dolor) || 0, km: toNum(v.km), kmEst, distancia: r.ses.distancia || null, res: v.res || r.resultado || '', nota: v.nota || '', tipo: r.ses.tipo, titulo: r.ses.nombre, emoji: r.ses.emoji, id: r.ses.id, slot: r.ses.slot || (r.key ? r.key.split(':')[1] : 'extra'), minima: !!r.ses.minima, parcial: !!r.parcial };
       for (const k of Object.keys(rec)) if (rec[k] == null) delete rec[k];
       d.ses[key] = rec; ui.fin = null;
       closeSheet();
       const pain = rec.dolor >= 4;
-      commit(pain ? '' : rec.minima ? '🔗 ¡Cadena salvada! Mañana, a por la sesión completa' : `💪 ¡Guardado! ${rec.min} min${rec.km ? ` · ${fNum(rec.km)} km` : ''}`);
+      const kmTxt = rec.km ? ` · ${fNum(rec.km)} km` : rec.kmEst ? ` · ≈${fNum(rec.kmEst)} km` : '';
+      commit(pain ? '' : rec.minima ? '🔗 ¡Cadena salvada! Mañana, a por la sesión completa' : `💪 ¡Guardado! ${rec.min} min${kmTxt}`);
       if (pain) openSheet(`<h2>⚠️ Cuidado con ese dolor</h2><p>Mañana cambia la carrera por caminar, bici o movilidad. Si el dolor sigue más de 3 días, o cojeas, para y consúltalo.</p><p class="small muted">Con tu peso, rodillas, tibias y tendón de Aquiles son lo que más sufre al empezar. Bajar un poco el ritmo ahora te permite llegar a la carrera.</p><button class="btn primary block" data-act="cerrar">Entendido</button>`);
       return;
     }
     case 'formPlan': {
       if (!v.carrera) return;
-      Object.assign(state.plan, { carrera: v.carrera, hora: v.hora || state.plan.hora, nombreCarrera: (v.nombreCarrera || '').trim(), inicio: v.inicio || state.plan.inicio });
-      state.vistos.v2 = true;
-      closeSheet(); commit(`🏅 Plan guardado: ${PL.weekLabel(today())}, carrera el ${fDateShort(v.carrera)}`);
+      if (v.media && v.media <= v.carrera) { toast('La media tiene que ser después de los 10 km'); return; }
+      Object.assign(state.plan, { carrera: v.carrera, media: v.media || state.plan.media, nombreMedia: (v.nombreMedia || '').trim() || 'Media maratón', hora: v.hora || state.plan.hora, nombreCarrera: (v.nombreCarrera || '').trim(), inicio: v.inicio || state.plan.inicio });
+      state.vistos.v2 = true; state.vistos.v3 = true;
+      closeSheet(); commit(`🏅 Plan guardado: ${PL.weekLabel(today())} · media el ${fDateShort(state.plan.media)}`);
       if (N.isNative() && !state.profile.notifActivas) { const r2 = await scheduleReminders(true); if (r2.startsWith('🔔')) { state.profile.notifActivas = true; save(); } }
       return;
     }
@@ -626,6 +632,33 @@ function migrate() {
     state.profile.recordatorios.entreno = true; state.profile.recordatorios.rescate = true;
     save();
   }
+  if (state.version < 3) {
+    state.version = 3;
+    if (!state.plan.media) state.plan.media = '2027-04-11';
+    if (!state.plan.nombreMedia) state.plan.nombreMedia = 'Media Maratón Ciudad de Chiclana';
+    save();
+  }
+}
+// ¿Hay un APK más nuevo en GitHub? (como mucho una vez cada 12 h)
+const RELEASES = 'https://api.github.com/repos/CoSTaLCeLeSTe/habitos-saludables/releases/latest';
+const newer = (a, b) => { const x = String(a).replace(/^v/, '').split('.').map(Number), y = String(b).replace(/^v/, '').split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) > (y[i] || 0)) return true; if ((x[i] || 0) < (y[i] || 0)) return false; } return false; };
+async function checkUpdate() {
+  if (!N.isNative()) return;
+  const u = state.update || {};
+  if (u.comprobado && Date.now() - u.comprobado < 12 * 3600 * 1000) return;
+  try {
+    const mine = await N.appVersion();
+    const r = await fetch(RELEASES, { headers: { Accept: 'application/vnd.github+json' } });
+    if (!r.ok) return;
+    const j = await r.json();
+    const apk = (j.assets || []).find(a => /\.apk$/.test(a.name));
+    const version = String(j.tag_name || '').replace(/^v/, '');
+    const nueva = !!(mine && apk && newer(version, mine));
+    const before = state.update?.nueva;
+    state.update = { version, url: apk?.browser_download_url || j.html_url, nueva, comprobado: Date.now() };
+    save();
+    if (nueva !== before) render();
+  } catch { /* sin conexión */ }
 }
 function typing() { const a = document.activeElement; return a && view.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); }
 async function init() {
@@ -638,7 +671,11 @@ async function init() {
   render();
   L.checkBadges(); save();
   if (state.profile.onboarded) {
-    if (!Player.restore() && !state.vistos.v2) { openSheet(V.novedadesSheet()); state.vistos.v2 = true; save(); }
+    if (!Player.restore()) {
+      if (!state.vistos.v2) { openSheet(V.novedadesSheet()); state.vistos.v2 = true; state.vistos.v3 = true; save(); }
+      else if (!state.vistos.v3) { openSheet(V.novedades3Sheet()); state.vistos.v3 = true; save(); }
+    }
+    setTimeout(() => checkUpdate(), 4000);
     setTimeout(() => hcSync(true), 800);
     setTimeout(() => buzonAuto(), 2500);
   }

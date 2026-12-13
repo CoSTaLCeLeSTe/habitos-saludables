@@ -95,6 +95,7 @@ export function inicio() {
   <div class="eyebrow" style="margin-top:6px">${t < p.inicio ? `Empiezas el ${fDateLong(p.inicio)}` : `Día ${L.daysSinceStart()} del cambio · ${esc(PL.weekLabel(t))} del plan`}</div>
   <h1 class="page-title">${greeting()}${p.nombre ? `, ${esc(p.nombre.split(' ')[0])}` : ''} 👋</h1>
   <div class="quote">${esc(L.quoteOfDay())}</div>
+  ${updateCard()}
   ${mensajeCard()}
   ${raceCard()}
 
@@ -155,20 +156,23 @@ export function inicio() {
 }
 
 function raceCard() {
-  const t = today(), dr = PL.daysToRace(t);
+  const t = today(), dr = PL.daysToRace(t), dh = PL.daysToHalf(t);
   const w = PL.weekData(t);
   const st = PL.weekStats(t), racha = PL.weekStreak(t);
   const todays = PL.plannedFor(t).filter(s => s.tipo !== 'libre');
   const pend = PL.pendingBefore(t);
   const next = todays.find(s => s.clave && !PL.isDone(s.key)) || pend.find(s => s.tipo === 'carrera') || pend[0] || todays.find(s => !PL.isDone(s.key)) || null;
   const doneToday = todays.filter(s => PL.isDone(s.key));
-  const wn = Math.max(0, Math.min(9, w.post ? 9 : w.n));
-  const segs = nums(1, 9).map(i => `<i class="${i < wn ? 'done' : i === wn ? 'cur' : ''}"></i>`).join('');
+  const wn = w.post ? 19 : w.puente ? 9.5 : Math.max(0, w.n);
+  const segs = nums(1, 18).map(i => `<i class="${i < wn ? 'done' : i === wn ? 'cur' : ''}${i === 9 ? ' race10' : ''}"></i>`).join('');
+  const H = PL.hitos();
   const nwt = PL.daysWithoutTraining(t);
   const rescue = nwt >= 2 && t >= addDays(PL.planStart(), 2);
   return `<div class="card race">
-    <div class="row between"><div><div class="eyebrow">${esc(state.plan.nombreCarrera || 'Tu carrera de 10 km')}</div><h3 style="margin:2px 0 0">${dr > 0 ? `Faltan ${dr} días` : dr === 0 ? '¡Hoy es el día! 🏅' : 'Carrera hecha 🏅'}</h3></div><div class="race-wk">${esc(PL.weekLabel(t))}</div></div>
+    <div class="row between"><div><div class="eyebrow">${esc(PL.halfName())}</div><h3 style="margin:2px 0 0">${dh > 0 ? `Media maratón en ${dh} días` : dh === 0 ? '¡Hoy es la media! 🏅' : 'Media maratón hecha 🏅'}</h3></div><div class="race-wk">${esc(PL.weekLabel(t))}</div></div>
+    <div class="race-sub">${dr > 0 ? `🏃 Antes, ${esc(state.plan.nombreCarrera || 'los 10 km')}: ${dr === 1 ? 'mañana' : `en ${dr} días`}` : dr === 0 ? '🏃 ¡Hoy son los 10 km!' : '🏃 10 km superados · ahora, la media'}</div>
     <div class="race-bar">${segs}</div>
+    <div class="race-hitos">${H.map(x => `<span class="${x.ok ? 'ok' : ''}">${x.ok ? x.e : '○'} ${x.n}</span>`).join('')}</div>
     ${rescue ? `<div class="race-rescue">🆘 Llevas ${nwt} días sin entrenar. Hoy vale con 15 minutos: no rompas la cadena.</div>` : ''}
     ${next ? `<div class="race-next"><div class="ses-emoji">${next.emoji}</div><div style="flex:1;min-width:0"><div class="tiny" style="opacity:.8">${next.fecha < t ? `Pendiente del ${fDow(next.fecha)}` : 'Hoy toca'}</div><div style="font-weight:600">${esc(next.nombre)}</div><div class="small" style="opacity:.85">${esc(PL.sessionLine(next))}</div></div></div>
       <div class="btn-row" style="margin-top:10px"><button class="btn race-go" data-act="empezar" data-k="${next.key}">▶ Empezar</button><button class="btn small race-ghost" data-act="minima" data-k="${next.key}">⏱ Solo 15′</button><button class="btn small race-ghost" data-act="verEntreno">Ver plan</button></div>`
@@ -176,6 +180,11 @@ function raceCard() {
       : `<div class="race-next"><div class="ses-emoji">🌿</div><div style="flex:1"><div style="font-weight:600">Hoy descanso</div><div class="small" style="opacity:.85">${rescue ? 'O haz 15 minutos para retomar.' : 'Un paseo también suma.'}</div></div>${rescue ? '<button class="btn small race-go" data-act="minimaLibre" data-v="carrera">15′</button>' : ''}</div>`}
     <div class="small" style="margin-top:10px;opacity:.85">📆 ${st.done} de ${st.total} sesiones clave esta semana${racha ? ` · 🔗 ${racha} semana${racha > 1 ? 's' : ''} cumplida${racha > 1 ? 's' : ''}` : ''}</div>
   </div>`;
+}
+function updateCard() {
+  const u = state.update;
+  if (!u?.nueva) return '';
+  return `<div class="card msg"><div class="row between"><div><div class="eyebrow">📲 Versión nueva</div><div style="font-weight:600;margin-top:2px">Hábitos Saludables ${esc(u.version)} ya está disponible</div><div class="small muted">Se instala encima sin perder tus datos.</div></div><button class="btn small primary" data-act="descargarVersion">Descargar</button></div></div>`;
 }
 function mensajeCard() {
   const ks = Object.keys(state.mensajes || {}).sort();
@@ -341,16 +350,16 @@ const TIPO_TXT = { carrera: 'Carrera', wod: 'WOD', core: 'Core y movilidad', lib
 export function ejercicio() {
   const d = dayOf('ejercicio');
   if (!['hoy', 'semana', 'plan', 'wods', 'registro'].includes(ui.tabs.ejercicio)) ui.tabs.ejercicio = 'hoy';
-  const w = PL.weekData(d), st = PL.weekStats(d), dr = PL.daysToRace();
+  const w = PL.weekData(d), st = PL.weekStats(d), nr = PL.nextRace();
   const racha = PL.weekStreak();
   const msg = st.total && st.done >= st.total ? 'Semana completa 🏆' : st.done >= st.total - 1 && st.total ? 'Semana cumplida 💪' : st.done ? 'Vas sumando 🔥' : 'Empieza la semana ✨';
   return `<h1 class="page-title">Entrenamiento 🏃</h1>
-  <p class="page-sub">${esc(PL.weekLabel(d))} · ${esc(w.nombre)}${dr > 0 ? ` · carrera en ${dr} días` : dr === 0 ? ' · ¡hoy es la carrera!' : ''}</p>
+  <p class="page-sub">${esc(PL.weekLabel(d))} · ${esc(w.nombre)}${nr.dias > 0 ? ` · ${nr.tipo === '10k' ? '10 km' : 'media'} en ${nr.dias} días` : nr.dias === 0 ? ' · ¡hoy es la carrera!' : ''}</p>
   <div class="card"><div class="row"><div class="ring" style="--p:${st.total ? st.done / st.total * 100 : 0}"><span class="num">${st.done}/${st.total}</span></div>
     <div style="flex:1"><div class="eyebrow">Sesiones clave de la semana</div><div style="font-family:var(--serif);font-size:19px;font-weight:600">${msg}</div>
     <div class="small muted">${fHours(st.minutes)} entrenados${racha ? ` · 🔗 ${racha} semana${racha > 1 ? 's' : ''} cumplida${racha > 1 ? 's' : ''} seguidas` : ''}</div></div></div>
     <div class="note" style="margin-top:12px">🎯 ${esc(w.foco)}</div></div>
-  ${seg('ejercicio', [['hoy', 'Hoy'], ['semana', 'Semana'], ['plan', 'Plan 10K'], ['wods', 'WODs'], ['registro', 'Registro']])}
+  ${seg('ejercicio', [['hoy', 'Hoy'], ['semana', 'Semana'], ['plan', 'Plan'], ['wods', 'WODs'], ['registro', 'Registro']])}
   ${({ hoy: ejHoy, semana: ejSemana, plan: ejPlan, wods: ejWods, registro: ejRegistro })[ui.tabs.ejercicio]()}`;
 }
 function recLine(rec) {
@@ -375,8 +384,8 @@ function sessionDetail(s) {
     const pasos = s.pasos;
     const first = pasos[0], last = pasos[pasos.length - 1];
     return `<p class="small" style="margin:0 0 8px">${first[0] === 'calentar' ? `${PL.durShort(first[1])} caminando rápido · ` : ''}${esc(s.desc)}${last[0] === 'enfriar' ? ` · ${PL.durShort(last[1])} caminando` : ''}</p>
-    <p class="small muted" style="margin:0 0 8px">Total ${s.min}′, de ellos ${s.troteMin}′ trotando. El modo entreno te avisa con voz y vibración en cada cambio, también con el móvil bloqueado.</p>
-    <ul class="small tips">${D.plan.consejosCarrera.slice(0, 3).map(t => `<li>${esc(t)}</li>`).join('')}</ul>`;
+    <p class="small muted" style="margin:0 0 8px">${s.distancia ? `Unos ${s.min}′ a 8′ trotando y 1′ andando. Pulsa Terminar al cruzar la meta.` : `Total ${s.min}′, de ellos ${s.troteMin}′ trotando${s.kmEst ? `, unos ${fNum(s.kmEst)} km` : ''}.`} El modo entreno te avisa con voz y vibración en cada cambio, también con el móvil bloqueado.</p>
+    <ul class="small tips">${(s.min >= 80 ? [D.plan.consejosCarrera[5], ...D.plan.consejosCarrera.slice(0, 2)] : D.plan.consejosCarrera.slice(0, 3)).map(t => `<li>${esc(t)}</li>`).join('')}</ul>`;
   }
   if (s.tipo === 'libre') return `<p class="small muted" style="margin:0">${esc(s.desc)}</p>`;
   return `<p class="small muted" style="margin:0 0 8px">${esc(s.desc)} · unos ${s.min}′</p>` + PL.describeBlocks(s).map(b => `<div class="blk"><div class="blk-t">${esc(b.t)}</div><div class="blk-l">${b.l.map((x, i) => `<span>${esc(x)}${b.movs?.[i] ? ` <button class="mini-i" data-act="mov" data-m="${b.movs[i]}" aria-label="Cómo se hace">ⓘ</button>` : ''}</span>`).join('')}</div></div>`).join('');
@@ -416,16 +425,21 @@ function ejSemana() {
 function ejPlan() {
   const cur = PL.weekData(today()).n;
   const P = D.plan;
-  const race = PL.raceDate();
-  return `<div class="card accent"><div class="eyebrow">La carrera</div><h3 style="margin:4px 0 4px">${esc(state.plan.nombreCarrera || 'Carrera de 10 km')} 🏅</h3>
-    <p class="small" style="margin:0 0 10px;opacity:.9">${fDateLong(race)}${PL.daysToRace() > 0 ? ` · faltan ${PL.daysToRace()} días` : ''}. Estrategia: 8′ trotando + 1′ andando hasta la meta. Si la tirada de 10 km de la semana 7 sale cómoda, puedes probar 10′ + 1′.</p>
-    <button class="btn small" data-act="planSheet" style="background:var(--surface);color:var(--ink);border-color:transparent">Cambiar fecha u hora</button></div>
+  const row = (w) => `<tr class="${w.n === cur ? 'cur' : ''}"><td><b>${w.n}</b><div class="tiny muted">${esc(w.nombre)}</div></td>${['r1', 'r2', 'larga'].map(k => `<td class="small">${esc(shortRun(w[k]))}<div class="tiny muted">${w[k].distancia ? `${w[k].distancia === 10 ? '10' : '21,1'} km` : `${w[k].min}′ · ≈${fNum(w[k].kmEst)} km`}</div></td>`).join('')}</tr>`;
+  return `<div class="card accent"><div class="eyebrow">Tu meta</div><h3 style="margin:4px 0 4px">${esc(PL.halfName())} 🏅</h3>
+    <p class="small" style="margin:0 0 6px;opacity:.9">${fDateLong(PL.halfDate())}${PL.daysToHalf() > 0 ? ` · faltan ${PL.daysToHalf()} días` : ''}. Estrategia: 8′ trotando + 1′ andando, bebiendo en cada avituallamiento.</p>
+    <p class="small" style="margin:0 0 10px;opacity:.9">Antes, el <b>${fDateShort(PL.raceDate())}</b>: ${esc(state.plan.nombreCarrera || '10 km')} como prueba${PL.daysToRace() > 0 ? ` (en ${PL.daysToRace()} días)` : ''}.</p>
+    <button class="btn small" data-act="planSheet" style="background:var(--surface);color:var(--ink);border-color:transparent">Cambiar fechas u hora</button></div>
   <div class="table-wrap"><table><thead><tr><th>Sem.</th><th>Martes</th><th>Jueves</th><th>Domingo</th></tr></thead><tbody>
-  ${P.semanas.map(w => `<tr class="${w.n === cur ? 'cur' : ''}"><td><b>${w.n}</b><div class="tiny muted">${esc(w.nombre)}</div></td>${['r1', 'r2', 'larga'].map(k => `<td class="small">${esc(shortRun(w[k]))}<div class="tiny muted">${w[k].tipo === 'carrera' ? '10 km' : `${w[k].min}′ · ${w[k].troteMin}′ trote`}</div></td>`).join('')}</tr>`).join('')}
+  <tr><td colspan="4" class="phase">Fase 1 · hasta los 10 km</td></tr>
+  ${P.semanas.map(row).join('')}
+  <tr><td colspan="4" class="phase">Fase 2 · hasta la media maratón</td></tr>
+  ${P.semanasMedia.map(row).join('')}
   </tbody></table></div>
-  <p class="tiny muted" style="margin:6px 4px 0">Se lee «minutos trotando / minutos andando». Cada sesión lleva además 5′ andando al principio y al final.</p>
+  <p class="tiny muted" style="margin:6px 4px 0">Se lee «minutos trotando / minutos andando». Cada sesión lleva además 5′ andando al principio y al final. Los km son estimados con tu ritmo actual; si anotas los de Samsung Health, se usan esos.</p>
+  <div class="note" style="margin-top:12px">🧭 Punto de control: si los 10 km te obligan a andar bastante más de lo previsto o te queda un dolor que no se va, retrasa la media a una de mayo (en Ajustes). Llegar sano vale más que llegar pronto.</div>
   <div class="section-title"><h2>Semana tipo</h2></div>
-  <div class="list">${[['Lunes', '🏋️', 'WOD de fuerza', '35–45′'], ['Martes', '⚡', 'Carrera: series', '35–50′'], ['Miércoles', '🧘', 'Core y movilidad', '20′'], ['Jueves', '🏃', 'Carrera: rodaje', '35–45′'], ['Viernes', '🔥', 'WOD metcon', '30–40′'], ['Sábado', '🌿', 'Libre activo (opcional)', '—'], ['Domingo', '🛣️', 'Tirada larga', '40–90′']].map(([d, e, n, m]) => `<div class="item"><div class="emoji">${e}</div><div class="body"><div class="title">${n}</div><div class="meta">${d}</div></div><span class="small muted num">${m}</span></div>`).join('')}</div>
+  <div class="list">${[['Lunes', '🏋️', 'WOD de fuerza', '35–45′'], ['Martes', '⚡', 'Carrera: series y cambios de ritmo', '35–60′'], ['Miércoles', '🧘', 'Core y movilidad', '20′'], ['Jueves', '🏃', 'Carrera: rodaje', '35–60′'], ['Viernes', '🔥', 'Fase 1: WOD metcon · Fase 2: fuerza del corredor', '30–40′'], ['Sábado', '🌿', 'Libre activo (opcional)', '—'], ['Domingo', '🛣️', 'Tirada larga', '40′–2 h 30′']].map(([d, e, n, m]) => `<div class="item"><div class="emoji">${e}</div><div class="body"><div class="title">${n}</div><div class="meta">${d}</div></div><span class="small muted num">${m}</span></div>`).join('')}</div>
   <div class="section-title"><h2>Reglas de oro</h2></div>
   <div class="card"><ul class="small tips" style="margin:0">${P.consejosCarrera.map(t => `<li>${esc(t)}</li>`).join('')}<li>Si un día no puedes, la sesión queda pendiente para otro día de la semana. Si no hay tiempo, haz la versión de 15 minutos.</li></ul></div>`;
 }
@@ -439,6 +453,7 @@ function ejWods() {
   return `<p class="small muted" style="margin:0 2px 10px">Adaptados a tu material: mancuernas, TRX, gomas, minibandas, barras de flexiones y rueda. Sin saltos fuertes para cuidar rodillas y tobillos mientras corres.</p>
   <div class="section-title"><h2>Lunes · fuerza</h2></div><div class="list">${P.wodLunes.map(id => row(id, P.wods[id])).join('')}</div>
   <div class="section-title"><h2>Viernes · metcon</h2></div><div class="list">${P.wodViernes.map(id => row(id, P.wods[id])).join('')}</div>
+  <div class="section-title"><h2>Viernes de la fase 2 · fuerza del corredor</h2></div><div class="list">${Object.entries(P.corredor).map(([id, W]) => row(id, W)).join('')}</div>
   <div class="section-title"><h2>Miércoles · core y movilidad</h2></div><div class="list">${Object.entries(P.core).map(([id, W]) => row(id, W)).join('')}</div>
   <div class="section-title"><h2>Movimientos</h2></div><div class="chips-wrap">${Object.entries(P.moves).filter(([, m]) => m.como).map(([id, m]) => `<button class="chip" data-act="mov" data-m="${id}">${esc(m.n)}</button>`).join('')}</div>`;
 }
@@ -446,16 +461,28 @@ function ejRegistro() {
   const h = PL.history();
   const ses = h.filter(x => !x.extra);
   const runs = ses.filter(x => x.tipo === 'carrera');
-  const km = sum(runs.map(x => x.km || 0));
   const month = today().slice(0, 7);
   const minMes = sum(h.filter(x => x.fecha.startsWith(month)).map(x => x.min || 0));
   const largas = runs.filter(x => x.slot === 'larga').slice(0, 12).reverse();
-  return `<div class="grid3" style="margin-bottom:12px"><div class="kpi"><div class="label">Sesiones</div><div class="value num" style="font-size:20px">${ses.length}</div></div><div class="kpi"><div class="label">Km anotados</div><div class="value num" style="font-size:20px">${fNum(km)}</div></div><div class="kpi"><div class="label">Este mes</div><div class="value num" style="font-size:20px">${fNum(minMes / 60, 1)}<small>h</small></div></div></div>
+  const rs = PL.runStats();
+  const mesNombre = `${['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'][Number(today().slice(5, 7)) - 1]} ${today().slice(0, 4)}`;
+  const k = (x) => `${x.est && x.km ? '≈' : ''}${fNum(x.km)}`;
+  return `<div class="card stats-run"><div class="eyebrow">${esc(mesNombre)}</div><div class="big num">${k(rs.mes)}<small> km</small></div><div class="small">${rs.mes.dias} día${rs.mes.dias === 1 ? '' : 's'} corriendo · ${fHours(minMes)} de entreno en total</div>
+    <div class="stats-row"><div><div class="eyebrow">Esta semana</div><div class="mid num">${k(rs.semana)}<small> km</small></div></div><div><div class="eyebrow">Año ${today().slice(0, 4)}</div><div class="mid num">${k(rs.anio)}<small> km</small></div></div></div>
+    <div class="tiny" style="opacity:.75;margin-top:8px">${rs.total.est ? 'Con ≈: estimados por tiempo. Anota los km de Samsung Health al terminar y serán exactos.' : `${ses.length} sesiones en total`}</div></div>
+  ${hitosCard()}
   ${largas.length > 1 ? `<div class="card"><h3>Tiradas largas</h3>${lineChart({ series: [{ name: 'Minutos', color: 'var(--s-weight)', points: largas.map(x => ({ date: x.fecha, v: x.min })) }], unit: ' min', height: 150, dec: 0, yPad: 5 })}</div>` : ''}
   ${h.length ? `<div class="list">${h.slice(0, 40).map(x => `<div class="item"><div class="emoji">${x.emoji || L.sessionInfo(x.tipo || 'otro').emoji}</div><div class="body"><div class="title">${esc(x.extra ? L.sessionInfo(x.tipo || 'otro').nombre : x.titulo || L.sessionInfo(x.tipo || 'otro').nombre)}</div><div class="meta">${fDateShort(x.fecha)} · ${x.extra ? `${x.min} min${x.nota ? ` · ${esc(x.nota)}` : ''}` : recLine(x)}</div>${x.nota && !x.extra ? `<div class="tiny muted">${esc(x.nota)}</div>` : ''}</div></div>`).join('')}</div>` : `<div class="card flat empty"><span class="e">📒</span>Aquí verás cada sesión que termines.</div>`}
   <div class="section-title"><h2>Tests y desbloqueos</h2></div>
   ${unlockCards()}
   ${ejTests()}`;
+}
+export function hitosCard(compact = false) {
+  const H = PL.hitos(), L = PL.longestRun();
+  const nxt = H.find(x => !x.ok);
+  return `<div class="card ${compact ? 'flat' : ''}"><div class="row between"><h3 style="margin:0">Camino a la media 🏅</h3><span class="tag">${L ? `récord ${fNum(L)} km` : 'sin empezar'}</span></div>
+    <div class="hitos">${H.map(x => `<div class="hito ${x.ok ? 'ok' : nxt === x ? 'next' : ''}"><div class="dot">${x.ok ? x.e : ''}</div><div class="tiny">${x.n}</div></div>`).join('')}</div>
+    <p class="small muted" style="margin:6px 0 0">${nxt ? `Siguiente hito: <b>${nxt.n}</b> en una sola sesión${L ? ` (te faltan ${fNum(Math.max(0, nxt.km - L))} km)` : ''}.` : '¡Media maratón completada! 🎉'}</p></div>`;
 }
 function unlockCards() {
   return ['skate', 'surf'].map(k => {
@@ -501,8 +528,8 @@ export function finSheet(r) {
   </form>`;
 }
 export function wodSheet(id) {
-  const W = D.plan.wods[id] || D.plan.core[id];
-  const s = { tipo: D.plan.wods[id] ? 'wod' : 'core', bloques: W.bloques, vol: 1 };
+  const W = D.plan.wods[id] || D.plan.core[id] || D.plan.corredor[id];
+  const s = { tipo: D.plan.core[id] ? 'core' : 'wod', bloques: W.bloques, vol: 1 };
   return `<h2>${W.emoji} ${esc(W.nombre)}</h2><p class="small muted" style="margin:2px 0 12px">${esc(W.formato)} · ${esc(W.foco)} · unos ${PL.estimateMin(s)}′</p>
   ${PL.describeBlocks(s).map(b => `<div class="blk"><div class="blk-t">${esc(b.t)}</div><div class="blk-l">${b.l.map((x, i) => `<span>${esc(x)}${b.movs?.[i] ? ` <button class="mini-i" data-act="mov" data-m="${b.movs[i]}">ⓘ</button>` : ''}</span>`).join('')}</div></div>`).join('')}
   <button class="btn primary block" data-act="wodAhora" data-id="${id}" style="margin-top:12px">▶ Hacerlo ahora</button>
@@ -517,22 +544,36 @@ export function planSheet() {
   return `<h2>🏅 Tu plan de 10 km</h2><p class="small muted" style="margin:2px 0 12px">El plan cuenta las semanas hacia atrás desde la carrera.</p>${planForm(p)}`;
 }
 function planForm(p, submit = 'Guardar') {
-  return `<form id="formPlan"><div class="fields2"><label class="field"><span>Fecha de la carrera</span><input name="carrera" type="date" value="${p.carrera}" required></label><label class="field"><span>Hora de entrenar</span><input name="hora" type="time" value="${p.hora}"></label></div>
-  <label class="field"><span>Nombre de la carrera (opcional)</span><input name="nombreCarrera" value="${esc(p.nombreCarrera || '')}" placeholder="Carrera popular…"></label>
-  <label class="field"><span>Empiezas el plan</span><input name="inicio" type="date" value="${p.inicio}"></label>
+  return `<form id="formPlan">
+  <div class="fields2"><label class="field"><span>🏅 Media maratón</span><input name="media" type="date" value="${p.media || PL.halfDate()}" required></label><label class="field"><span>🏃 10 km (prueba)</span><input name="carrera" type="date" value="${p.carrera}" required></label></div>
+  <label class="field"><span>Nombre de la media</span><input name="nombreMedia" value="${esc(p.nombreMedia || '')}" placeholder="Media maratón…"></label>
+  <label class="field"><span>Nombre de los 10 km (opcional)</span><input name="nombreCarrera" value="${esc(p.nombreCarrera || '')}" placeholder="Carrera popular…"></label>
+  <div class="fields2"><label class="field"><span>Hora de entrenar</span><input name="hora" type="time" value="${p.hora}"></label><label class="field"><span>Empezaste el plan</span><input name="inicio" type="date" value="${p.inicio}"></label></div>
+  <p class="tiny muted" style="margin:-4px 2px 10px">El plan pone 9 semanas hasta los 10 km y 9 más hasta la media. Si las fechas no encajan justo, añade semanas puente o empieza más adelante.</p>
   <button class="btn primary block" type="submit">${submit}</button></form>`;
+}
+export function novedades3Sheet() {
+  return `<h2>Versión 3: a por la media 🏅</h2><p class="small muted" style="margin:2px 0 10px">Tu meta ya no son solo los 10 km.</p>
+  <div class="list">
+    <div class="item"><div class="emoji">🗓️</div><div class="body"><div class="title">Plan de 18 semanas</div><div class="meta">9 hasta los 10 km (tu prueba intermedia) y 9 más hasta la media, con tiradas que llegan a 2 h 30′.</div></div></div>
+    <div class="item"><div class="emoji">🦵</div><div class="body"><div class="title">Fuerza del corredor</div><div class="meta">En la fase 2, el WOD del viernes pasa a fuerza de piernas y core, para llegar fresco al domingo.</div></div></div>
+    <div class="item"><div class="emoji">🏅</div><div class="body"><div class="title">Camino a la media</div><div class="meta">Hitos de 5, 10, 15, 18 y 21 km, como los de skate y surf, y tus km de la semana, el mes y el año.</div></div></div>
+    <div class="item"><div class="emoji">💧</div><div class="body"><div class="title">Bebe en las tiradas largas</div><div class="meta">El modo entreno te lo recuerda cada 40 minutos.</div></div></div>
+  </div>
+  <p class="small" style="margin:6px 0 12px">He puesto la <b>Media Maratón Ciudad de Chiclana (11 de abril)</b>. Cámbiala si prefieres otra.</p>
+  ${planForm({ ...state.plan, media: PL.halfDate(), nombreMedia: state.plan.nombreMedia || 'Media Maratón Ciudad de Chiclana' }, 'A por la media 🚀')}`;
 }
 export function novedadesSheet() {
   const p = state.profile;
   return `<h2>Hábitos Saludables 2 🏃</h2><p class="small muted" style="margin:2px 0 10px">Prioridad: el deporte. Esto es lo nuevo:</p>
   <div class="list">
-    <div class="item"><div class="emoji">🏅</div><div class="body"><div class="title">Plan de 10 km en 9 semanas</div><div class="meta">Carrera y caminata 3 días, 2 WODs con tu material y 20′ de core.</div></div></div>
+    <div class="item"><div class="emoji">🏅</div><div class="body"><div class="title">Plan de 18 semanas: 10 km y media maratón</div><div class="meta">Carrera y caminata 3 días, 2 sesiones de fuerza con tu material y 20′ de core. Hitos de 5 a 21 km.</div></div></div>
     <div class="item"><div class="emoji">▶️</div><div class="body"><div class="title">Modo entreno</div><div class="meta">Te guía paso a paso con voz y vibración. La pantalla no se apaga y ya no vuelve al menú anterior.</div></div></div>
     <div class="item"><div class="emoji">📝</div><div class="body"><div class="title">Diario de comidas</div><div class="meta">Escribe lo que comes como lo dirías y calcula calorías y proteína al momento.</div></div></div>
     <div class="item"><div class="emoji">🆘</div><div class="body"><div class="title">Rescate</div><div class="meta">Si pasan 2 días sin entrenar, te aviso con una sesión de 15 minutos.</div></div></div>
   </div>
   <p class="small" style="margin:4px 0 12px">🔥 Tus calorías pasan a <b>${fInt(p.kcal)} kcal</b> (+100 los días de entreno y +250 el de la tirada larga), porque ahora entrenas 5 días.</p>
-  ${planForm(state.plan, 'Empezar el plan 🚀')}`;
+  ${planForm({ ...state.plan, media: PL.halfDate(), nombreMedia: state.plan.nombreMedia || 'Media Maratón Ciudad de Chiclana' }, 'Empezar el plan 🚀')}`;
 }
 
 // ═════════════ HÁBITOS ═════════════

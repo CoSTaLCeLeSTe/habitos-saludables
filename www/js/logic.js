@@ -32,7 +32,8 @@ export function suggestKcal(p) {
 // Objetivo de calorías de un día concreto: más en los días de carrera larga y de entreno
 export function dayBonus(date) {
   const ses = PL.plannedFor(date);
-  if (ses.some(s => s.slot === 'larga')) return { kcal: 250, why: 'día de tirada larga' };
+  const larga = ses.find(s => s.slot === 'larga');
+  if (larga) { const m = larga.min || 0; return { kcal: m >= 110 ? 450 : m >= 76 ? 350 : 250, why: larga.distancia ? 'día de carrera' : 'día de tirada larga' }; }
   if (ses.some(s => s.tipo === 'carrera' || s.tipo === 'wod')) return { kcal: 100, why: 'día de entreno' };
   return { kcal: 0, why: '' };
 }
@@ -356,7 +357,11 @@ export const BADGES = [
   { id: 'racha3', e: '🔗', n: '3 semanas seguidas cumplidas' },
   { id: 'larga60', e: '🛣️', n: 'Una hora corriendo y andando' },
   { id: 'wods10', e: '🔥', n: '10 WODs hechos' },
-  { id: 'diez-km', e: '🏅', n: '10 km completados' },
+  { id: 'km5', e: '🥉', n: '5 km en una sesión' },
+  { id: 'diez-km', e: '🏃', n: '10 km completados' },
+  { id: 'km15', e: '🛣️', n: '15 km en una sesión' },
+  { id: 'km18', e: '⛰️', n: '18 km en una sesión' },
+  { id: 'media', e: '🏅', n: '¡Media maratón!' },
   { id: 'diario7', e: '📝', n: '7 días anotando comidas' },
   { id: 'estudio-10h', e: '📚', n: 'Semana de 10 h de estudio' },
   { id: 'ejercicio100', e: '🏅', n: '100 h de ejercicio' },
@@ -387,7 +392,12 @@ export function checkBadges(date = today()) {
   if (PL.weekStreak(date) >= 3) give('racha3');
   if (hist.some(h => h.tipo === 'carrera' && (h.min || 0) >= 60)) give('larga60');
   if (hist.filter(h => h.tipo === 'wod').length >= 10) give('wods10');
-  if (hist.some(h => h.tipo === 'carrera' && ((h.km || 0) >= 10 || h.slot === 'larga' && PL.weekData(h.fecha).n === 9 && !h.minima))) give('diez-km');
+  const lr = PL.longestRun();
+  if (lr >= 5) give('km5');
+  if (lr >= 9.95 || hist.some(h => h.tipo === 'carrera' && h.distancia === 10 && !h.minima && !h.parcial)) give('diez-km');
+  if (lr >= 15) give('km15');
+  if (lr >= 18) give('km18');
+  if (lr >= 21 || hist.some(h => h.tipo === 'carrera' && h.distancia === 21.1 && !h.minima)) give('media');
   let dn = 0, dd = date; if (!DI.entries(dd).length) dd = addDays(dd, -1); while (DI.entries(dd).length) { dn++; dd = addDays(dd, -1); } if (dn >= 7) give('diario7');
   if (weekStudyMinutes(date) >= 600) give('estudio-10h');
   if (sum(days.map(exerciseMinutes)) >= 6000) give('ejercicio100');
@@ -458,7 +468,7 @@ export function summaryForClaude(end = today()) {
     app: 'habitos-saludables', tipo: 'resumen-semanal', hasta: end,
     perfil: { kcal: state.profile.kcal, proteina: state.profile.proteina, objetivo: state.profile.objetivo, inicio: state.profile.inicio },
     version: 2,
-    plan10k: { carrera: PL.raceDate(), diasParaCarrera: PL.daysToRace(end), semana: PL.weekLabel(end), sesionesClave: `${r.clave.done}/${r.clave.total}`, rachaSemanas: PL.weekStreak(end), diasSinEntrenar: PL.daysWithoutTraining(end), kmSemana: r.km },
+    plan10k: { carrera: PL.raceDate(), diasParaCarrera: PL.daysToRace(end), media: PL.halfDate(), nombreMedia: PL.halfName(), diasParaMedia: PL.daysToHalf(end), semana: PL.weekLabel(end), faseSemana: PL.weekData(end).nombre, sesionesClave: `${r.clave.done}/${r.clave.total}`, rachaSemanas: PL.weekStreak(end), diasSinEntrenar: PL.daysWithoutTraining(end), kmSemana: PL.runStats(end).semana.km, sesionMasLargaKm: PL.longestRun(), hitos: PL.hitos().filter(h => h.ok).map(h => h.n) },
     dias: ds.map(d => { const x = peekDay(d); const t = DI.dayTotals(d); return {
       fecha: d, peso: x.peso ?? null, grasa: x.grasa ?? null, musculo: x.musculo ?? null, visceral: x.visceral ?? null,
       objetivoKcal: dayTarget(d), comidoKcal: t.n ? t.kcal : null, comidoProt: t.n ? t.p : null,

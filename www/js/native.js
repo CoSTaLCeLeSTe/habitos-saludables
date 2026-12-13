@@ -179,6 +179,12 @@ export function onResume(fn) {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') fn(); });
 }
 
+export async function appVersion() {
+  const A = isNative() && plugin('App');
+  if (!A?.getInfo) return null;
+  try { return (await A.getInfo()).version || null; } catch { return null; }
+}
+
 export function onPause(fn) {
   const A = isNative() && plugin('App');
   if (A?.addListener) { try { A.addListener('pause', fn); } catch { /* */ } }

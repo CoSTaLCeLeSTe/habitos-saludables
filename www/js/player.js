@@ -31,7 +31,7 @@ export function start(ses) {
   const t = now();
   A = {
     key: ses.key || null, fecha: today(), plan: ses.fecha || today(),
-    ses: { tipo: ses.tipo, id: ses.id, nombre: ses.nombre, emoji: ses.emoji, slot: ses.slot || 'extra', clave: !!ses.clave, minima: !!ses.minima, sub: ses.sub || '', min: ses.min },
+    ses: { tipo: ses.tipo, id: ses.id, nombre: ses.nombre, emoji: ses.emoji, slot: ses.slot || 'extra', clave: !!ses.clave, minima: !!ses.minima, sub: ses.sub || '', min: ses.min, kmEst: ses.kmEst || null, distancia: ses.distancia || null },
     steps, i: 0, t0: t, stepStart: t, pausedAt: null, pausedStep: 0, pausedTotal: 0, rondas: 0, resultado: '', voz: state.entreno?.voz !== false,
   };
   persist();
